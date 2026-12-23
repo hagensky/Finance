@@ -80,11 +80,12 @@ class Check:
         self.done(f"gestartet in {time.monotonic() - before:.1f} s")
         return url
 
+    def is_running(self, *names: str) -> bool:
+        tasks = subprocess.run(["tasklist"], capture_output=True, check=True).stdout.lower()  # noqa: S607
+        return any(name.lower().encode() in tasks for name in names)
+
     def ended(self) -> bool:
-        if not WINDOWS:
-            return self.url() is None
-        tasks = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Finanzen.exe"], capture_output=True, check=True).stdout  # noqa: S603, S607
-        return b"Finanzen.exe" not in tasks
+        return not self.is_running("Finanzen.exe") if WINDOWS else self.url() is None
 
     # --- Installation -----------------------------------------------------------------------------
 
@@ -153,7 +154,7 @@ class Check:
         if os.environ.get("CI"):
             normal.mkdir(exist_ok=True)  # nur auf Wegwerf-Rechnern: löst den Hinweis auf die verbliebenen Daten aus
         subprocess.Popen([self.program.parent / "unins000.exe"])  # noqa: S603
-        texts = self.dialogs(("Ja", "Yes", "OK"), lambda: not self.program.exists())
+        texts = self.dialogs(("Ja", "Yes", "OK"), lambda: not self.is_running("unins", "_iu"))
         assert str(normal) in texts or not normal.exists()
 
     def run_silently(self, program: Path) -> None:
