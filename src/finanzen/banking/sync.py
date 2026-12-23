@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 
 from .. import db
-from ..services import ingest, recurring
+from ..services import holdings, ingest, recurring
 from ..vault import Vault
 from .base import BankConnector, BankError, Challenge, Choice, FetchedAccount, FetchResult, SyncCancelled
 
@@ -229,6 +229,8 @@ def store_result(conn, connection_id: int, result: FetchResult) -> list[dict]:
         if not fetched.error:
             outcome = ingest.ingest(conn, account_id, fetched.statement, "fints",
                                     f"Bankabruf {datetime.now():%d.%m.%Y %H:%M}")
+            if fetched.statement.positions is not None:
+                holdings.store(conn, account_id, fetched.statement.balance_date, fetched.statement.positions, keep_cost=True)
             entry["new_count"] = outcome.new_count + outcome.merged_count
             entry["duplicate_count"] = outcome.duplicate_count
             conn.execute("UPDATE accounts SET last_sync_at = ? WHERE id = ?", (db.now_iso(), account_id))

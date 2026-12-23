@@ -157,6 +157,93 @@ def matrix(conn: sqlite3.Connection, start: date, end: date, account_ids: list[i
     return {"months": months, "income": section("income"), "expense": section("expense")}
 
 
+def year_comparison(conn: sqlite3.Connection, year: int, account_ids: list[int] | None, today: date) -> dict:
+    """Ein Jahr gegen das Vorjahr. Das laufende Jahr zählt bis heute und wird nur mit demselben Zeitraum verglichen."""
+    start, end = date(year, 1, 1), min(date(year, 12, 31), today)
+    before_start, before_end = date(year - 1, 1, 1), add_months(end, -12)
+    if end == month_end(end):
+        before_end = month_end(before_end)  # Ende Februar im Schaltjahr
+    current, previous = _entries(conn, start, end, account_ids), _entries(conn, before_start, before_end, account_ids)
+
+    def monthly(entries: list[sqlite3.Row]) -> list[dict]:
+        months = [{"month": f"{year}-{m:02}", "income_cents": 0, "expense_cents": 0} for m in range(1, end.month + 1)]
+        for e in entries:
+            month = months[int(e["booking_date"][5:7]) - 1]
+            if e["kind"] == "income":
+                month["income_cents"] += e["amount_cents"]
+            else:
+                month["expense_cents"] -= e["amount_cents"]
+        return months
+
+    expense, income = (_compare(conn, current, previous, kind) for kind in ("expense", "income"))
+    changes = [{"kind": kind, "category_id": c["category_id"], "name": g["name"] if c["category_id"] == g["category_id"] else c["name"],
+                "difference_cents": c["current_cents"] - c["previous_cents"]}
+               for kind, groups in (("expense", expense), ("income", income)) for g in groups for c in g["children"] or [g]]
+    earliest = conn.execute("SELECT MIN(booking_date) FROM transactions").fetchone()[0]
+    return {
+        "year": year, "from": start.isoformat(), "to": end.isoformat(), "partial": end < date(year, 12, 31),
+        "previous_from": before_start.isoformat(), "previous_to": before_end.isoformat(),
+        "years": list(range(today.year, int(earliest[:4]) - 1, -1)) if earliest else [today.year],
+        # Beginnen die Umsätze erst im Vorjahr, fehlt dort ein Stück, und der Vergleich hinkt.
+        "previous_since": earliest if earliest and earliest > (before_start + timedelta(days=5)).isoformat() else None,
+        "totals": _totals(current), "previous_totals": _totals(previous),
+        "months": monthly(current), "previous_months": monthly(previous),
+        "expense": expense, "income": income,
+        "changes": sorted((c for c in changes if c["difference_cents"]), key=lambda c: -abs(c["difference_cents"]))[:6],
+    }
+
+
+def _compare(conn: sqlite3.Connection, current: list[sqlite3.Row], previous: list[sqlite3.Row], kind: str) -> list[dict]:
+    """Hauptkategorien mit Unterkategorien, jeweils mit den Summen beider Zeiträume, größte zuerst."""
+    sign = 1 if kind == "income" else -1
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM categories")}
+
+    def line(category_id: int | None, name: str) -> dict:
+        return {"category_id": category_id, "name": name, "current_cents": 0, "previous_cents": 0}
+
+    groups: dict[int | None, dict] = {}
+    children: dict[int | None, dict[int | None, dict]] = defaultdict(dict)
+    for side, entries in (("current_cents", current), ("previous_cents", previous)):
+        for e in entries:
+            if e["kind"] != kind:
+                continue
+            own, top = e["category_id"], e["parent_id"] or e["category_id"]
+            group = groups.setdefault(top, line(top, names.get(top, "Ohne Kategorie")))
+            child = children[top].setdefault(own, line(own, "Direkt zugeordnet" if own == top else names[own]))
+            group[side] += sign * e["amount_cents"]
+            child[side] += sign * e["amount_cents"]
+
+    def ordered(lines) -> list[dict]:
+        return sorted(lines, key=lambda g: -max(g["current_cents"], g["previous_cents"]))
+
+    result = ordered(groups.values())
+    for group in result:
+        parts = children[group["category_id"]]
+        group["children"] = [] if set(parts) == {group["category_id"]} else ordered(parts.values())
+    # Einnahmen haben nur eine Hauptkategorie. Dort sind die Unterkategorien die interessante Ebene.
+    if kind == "income" and len(result) == 1 and result[0]["children"]:
+        return [{**c, "children": []} for c in result[0]["children"]]
+    return result
+
+
+def tags(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None = None) -> list[dict]:
+    """Einnahmen und Ausgaben je Schlagwort. Umsätze mit mehreren Schlagwörtern zählen bei jedem."""
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM tags")}
+    tagged: dict[int, list[int]] = defaultdict(list)
+    for row in conn.execute("SELECT transaction_id, tag_id FROM current_tags"):
+        tagged[row["transaction_id"]].append(row["tag_id"])
+    groups: dict[int, list[sqlite3.Row]] = defaultdict(list)
+    for e in _entries(conn, start, end, account_ids):
+        for tag_id in tagged.get(e["tx_id"], ()):
+            groups[tag_id].append(e)
+    result = []
+    for tag_id, entries in groups.items():
+        days = sorted(e["booking_date"] for e in entries)
+        result.append({"tag_id": tag_id, "name": names[tag_id], **_totals(entries), "count": len({e["tx_id"] for e in entries}),
+                       "first": days[0], "last": days[-1], "categories": category_tree(conn, entries, "expense")[:5]})
+    return sorted(result, key=lambda t: t["net_cents"])
+
+
 def net_worth(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None = None) -> dict:
     if not account_ids:
         account_ids = [r["id"] for r in conn.execute("SELECT id FROM accounts WHERE include_in_total = 1")]

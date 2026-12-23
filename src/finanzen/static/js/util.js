@@ -30,6 +30,21 @@ export function parseEuro(text) {
   return Math.round(Number(value) * 100);
 }
 
+/** Zahl mit beliebig vielen Nachkommastellen als Text für das Backend („1.234,5678“ → "1234.5678"), null bei ungültiger Eingabe. */
+export function parseDecimal(text) {
+  let value = String(text ?? "").replace(/\s/g, "");
+  if (value.includes(",")) value = value.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(value)) value = value.replace(/\./g, "");
+  return /^\d+(\.\d*)?$/.test(value) ? value.replace(/\.$/, "") : null;
+}
+/** "1234.5" als „1.234,5“, ohne Umweg über Kommazahlen. */
+export function decimalDe(text) {
+  const [whole, fraction] = String(text ?? "").split(".");
+  return whole.replace(/\B(?=(\d{3})+$)/g, ".") + (fraction ? `,${fraction}` : "");
+}
+/** Zinssatz in tausendstel Prozent: 3450 als „3,45 %“. */
+export const rateDe = (millis) => `${decimalDe((millis / 1000).toFixed(3)).replace(/,?0+$/, "") || "0"} %`;
+
 // --- Datum: ISO-Texte (JJJJ-MM-TT) in lokaler Zeit -------------------------------------------------
 
 export const iso = (d) =>
@@ -62,6 +77,8 @@ export const monthShort = dateFormat({ month: "short" });
 export const monthTick = (text) => (text.slice(5, 7) === "01" ? `${monthShort(text)} ${text.slice(2, 4)}` : monthShort(text));
 export const dateTimeDe = (text) =>
   text ? new Date(text).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+/** Name, unter dem ein Umsatz erscheint: der eigentliche Händler, falls er über PayPal bekannt ist. */
+export const txName = (t) => t.merchant || t.counterparty;
 export const ibanSpaced = (iban) => (iban || "").replace(/(.{4})(?=.)/g, "$1 ");
 
 export const PERIODS = [
@@ -83,6 +100,11 @@ export const ACCOUNT_TYPES = {
   giro: "Girokonto", savings: "Tagesgeld & Sparen", credit_card: "Kreditkarte", depot: "Depot", cash: "Bargeld",
   loan: "Kredit", other: "Sonstiges",
 };
+
+/** Seite, die ein Konto am besten zeigt: Depotpositionen, Tilgungsplan oder sonst die Umsätze. */
+export const accountLink = (a) =>
+  (a.type === "depot" ? link("depot", { id: a.id }) : a.type === "loan" ? link("kredit", { id: a.id })
+    : link("umsaetze", { accounts: a.id, period: "all" }));
 
 // --- Hooks ------------------------------------------------------------------------------------------
 

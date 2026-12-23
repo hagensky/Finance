@@ -1,9 +1,10 @@
 """Vorausschau auf die verfügbaren Konten.
 
-Der Forecast besteht aus drei Teilen:
+Der Forecast besteht aus vier Teilen:
   1. feste Termine: Verträge, Gehalt, Daueraufträge und einzelne geplante Zahlungen,
   2. variable Einnahmen und Ausgaben: typischer Monat der letzten Monate, gleichmäßig verteilt,
-  3. Unsicherheit: Schwankung der bisherigen Monate, die mit der Zeit anwächst.
+  3. saisonale Ausgaben: angenommene Posten wie Weihnachtsgeschenke, über ihren Monat verteilt,
+  4. Unsicherheit: Schwankung der bisherigen Monate, die mit der Zeit anwächst.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from statistics import mean, median, pstdev
 
 from sqlcipher3 import dbapi2 as sqlite3
 
-from . import recurring
+from . import recurring, seasonal, variable
 from .ledger import load_ledgers
 from .schedule import add_months, month_end, month_start
 
@@ -43,49 +44,22 @@ def _typical(values: list[int]) -> int:
     return round(mean(values))
 
 
-def baseline(conn: sqlite3.Connection, account_ids: list[int], today: date) -> dict:
-    """Variable Bewegungen (ohne Verträge und interne Umbuchungen) der letzten vollen Monate."""
-    marks = ",".join("?" * len(account_ids))
-    first = conn.execute(
-        f"SELECT MIN(booking_date) FROM transactions WHERE account_id IN ({marks})", account_ids
-    ).fetchone()[0]
-    this_month = month_start(today)
-    months = [add_months(this_month, -i) for i in range(BASELINE_MONTHS, 0, -1)]
-    if first:
-        # Angebrochene erste Monate würden den Durchschnitt drücken.
-        months = [m for m in months if m >= date.fromisoformat(first) - timedelta(days=5)]
-    if not first or not months:
+def baseline(conn: sqlite3.Connection, account_ids: list[int], today: date, seasonal_items: list[dict] | None = None) -> dict:
+    """Variable Bewegungen der letzten vollen Monate, ohne angenommene saisonale Posten."""
+    months = variable.full_months(conn, account_ids, today, BASELINE_MONTHS)
+    if not months:
         return {"months": [], "income_cents": 0, "expense_cents": 0, "saving_cents": 0, "sigma_cents": 0,
                 "categories": []}
 
     totals = {kind: defaultdict(int) for kind in ("income", "expense", "transfer")}
     per_category: dict[int | None, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    rows = conn.execute(
-        f"""SELECT e.booking_date, e.amount_cents, e.category_id, c.slug,
-                   COALESCE(c.kind, CASE WHEN e.amount_cents > 0 THEN 'income' ELSE 'expense' END) AS kind,
-                   p.account_id AS peer_account_id
-              FROM entries e
-              LEFT JOIN categories c ON c.id = e.category_id
-              LEFT JOIN transactions p ON p.id = e.transfer_peer_id
-             WHERE e.account_id IN ({marks}) AND e.excluded = 0
-               AND e.booking_date >= ? AND e.booking_date < ?
-               AND (e.recurring_id IS NULL OR e.recurring_id IN
-                    (SELECT id FROM recurring WHERE status = 'ended' AND ended_on IS NULL))""",
-        (*account_ids, months[0].isoformat(), this_month.isoformat()),
-    )
-    liquid = set(account_ids)
-    has_card = conn.execute(
-        f"SELECT 1 FROM accounts WHERE type = 'credit_card' AND id IN ({marks})", account_ids
-    ).fetchone()
-    for row in rows:
-        if row["kind"] == "transfer" and row["peer_account_id"] in liquid:
-            continue
-        if row["slug"] == "card_settlement" and has_card:
-            continue  # Die einzelnen Kartenumsätze zählen bereits.
+    for row in variable.entries(conn, account_ids, months[0], month_start(today)):
         month = row["booking_date"][:7]
         totals[row["kind"]][month] += row["amount_cents"]
         if row["kind"] == "expense":
             per_category[row["category_id"]][month] += row["amount_cents"]
+    for month, amount in seasonal.without_seasonal(seasonal_items or [], per_category).items():
+        totals["expense"][month] -= amount
 
     keys = [m.isoformat()[:7] for m in months]
     series = {kind: [values.get(k, 0) for k in keys] for kind, values in totals.items()}
@@ -121,12 +95,14 @@ def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: d
         for day in recurring.upcoming(contract, today, end):
             events.append({
                 "date": day.isoformat(), "name": contract["name"], "amount_cents": contract["amount_cents"],
-                "kind": kind, "recurring_id": contract["id"], "category_name": contract["category_name"],
-                "planned": contract["interval"] == "once",
+                "kind": kind, "recurring_id": contract["id"], "category_id": contract["category_id"],
+                "category_name": contract["category_name"], "planned": contract["interval"] == "once",
+                "rare": seasonal.is_rare(contract["interval"]),
             })
     marks = ",".join("?" * len(account_ids))
     for tx in conn.execute(
-        f"""SELECT t.id, t.booking_date, t.amount_cents, t.counterparty, t.purpose, c.name AS category_name, c.kind,
+        f"""SELECT t.id, t.booking_date, t.amount_cents, t.counterparty, t.purpose, t.category_id,
+                   c.name AS category_name, c.kind,
                    p.account_id AS peer
               FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
               LEFT JOIN transactions p ON p.id = t.transfer_peer_id
@@ -138,7 +114,8 @@ def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: d
         events.append({
             "date": tx["booking_date"], "name": tx["counterparty"] or tx["purpose"] or "Geplanter Umsatz",
             "amount_cents": tx["amount_cents"], "kind": tx["kind"] or ("income" if tx["amount_cents"] > 0 else "expense"),
-            "recurring_id": None, "category_name": tx["category_name"], "planned": True,
+            "recurring_id": None, "category_id": tx["category_id"], "category_name": tx["category_name"], "planned": True,
+            "rare": True,
         })
     return sorted(events, key=lambda e: (e["date"], e["amount_cents"]))
 
@@ -148,17 +125,23 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
     today = today or date.today()
     scenario = scenario or Scenario()
     if not account_ids:
-        account_ids = [r["id"] for r in conn.execute(
-            "SELECT id FROM accounts WHERE include_in_forecast = 1 AND archived = 0")]
+        account_ids = variable.forecast_accounts(conn)
     if not account_ids:
-        return {"accounts": [], "points": [], "months": [], "events": [], "baseline": None, "lowest": None,
+        return {"accounts": [], "points": [], "months": [], "events": [], "seasonal": [], "baseline": None, "lowest": None,
                 "start_balance_cents": 0, "end_balance_cents": 0}
 
     end = month_end(add_months(month_start(today), months))
     ledgers = load_ledgers(conn, account_ids)
     start_balance = sum(ledger.balance(today) for ledger in ledgers.values())
-    base = baseline(conn, account_ids, today)
+    seasonal_items = seasonal.for_accounts(conn, account_ids)
+    base = baseline(conn, account_ids, today, seasonal_items)
     events = _scheduled_events(conn, account_ids, today, end)
+    typical = {c["category_id"]: c["typical_cents"] for c in base["categories"]}
+    seasonal_months = seasonal.upcoming(conn, seasonal_items, account_ids, events, typical, today, end)
+    seasonal_per_day: dict[str, float] = defaultdict(float)
+    for item in seasonal_months:
+        last = month_end(date.fromisoformat(f"{item['month']}-01"))
+        seasonal_per_day[item["month"]] += item["amount_cents"] / min(last.day, (last - today).days)
     by_day: dict[str, list[dict]] = defaultdict(list)
     for event in events:
         by_day[event["date"]].append(event)
@@ -180,7 +163,7 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
         share = 1 / month_end(day).day
         if current is None or current["month"] != key[:7]:
             current = {"month": key[:7], "partial": day.day != 1, "income_cents": 0, "fixed_cents": 0,
-                       "variable_cents": 0.0, "planned_cents": 0, "saving_cents": 0.0}
+                       "variable_cents": 0.0, "seasonal_cents": 0.0, "planned_cents": 0, "saving_cents": 0.0}
             table.append(current)
         for event in by_day.get(key, ()):
             balance += event["amount_cents"]
@@ -192,7 +175,8 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
                 current["income_cents"] += event["amount_cents"]
             else:
                 current["fixed_cents"] += event["amount_cents"]
-        balance += monthly_variable * share
+        balance += monthly_variable * share + seasonal_per_day[key[:7]]
+        current["seasonal_cents"] += seasonal_per_day[key[:7]]
         current["variable_cents"] += (monthly_variable - base["saving_cents"]) * share
         current["saving_cents"] += base["saving_cents"] * share
         band = BAND_FACTOR * base["sigma_cents"] * ((day - today).days / 30.44) ** 0.5
@@ -203,8 +187,9 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
     for row in table:
         row["variable_cents"] = round(row["variable_cents"])
         row["saving_cents"] = round(row["saving_cents"])
+        row["seasonal_cents"] = round(row["seasonal_cents"])
         row["net_cents"] = (row["income_cents"] + row["fixed_cents"] + row["variable_cents"]
-                            + row["planned_cents"] + row["saving_cents"])
+                            + row["seasonal_cents"] + row["planned_cents"] + row["saving_cents"])
     lowest = min(points, key=lambda p: p["balance_cents"])
     return {
         "accounts": account_ids,
@@ -213,6 +198,7 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
         "points": points,
         "months": table,
         "events": events,
+        "seasonal": seasonal_months,
         "baseline": {**base, "scenario_expense_cents": variable_expense},
         "lowest": lowest,
     }

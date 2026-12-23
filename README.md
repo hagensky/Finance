@@ -25,14 +25,19 @@ uv run finanzen --demo   # erfundene Konten, simulierte Bank, kein Passwort
 
 | Bereich | Funktionen |
 |---|---|
-| Übersicht | Vermögen, Ausgabentempo im laufenden Monat, nächste Buchungen, Budgets, Einnahmen und Ausgaben nach Monat und Kategorie, Vergleich mit dem Vorzeitraum |
-| Umsätze | Suche und Filter, Kategorie per Klick, auf ähnliche Umsätze anwenden, Aufteilen auf mehrere Kategorien, Notizen, Sammelbearbeitung, eigene Umsätze erfassen, CSV-Export |
-| Auswertung | Alle Kategorien über die Monate, bis zu den einzelnen Umsätzen |
-| Forecast | 3 bis 24 Monate mit Bandbreite, tiefster Kontostand, Warnschwelle, geplante Zahlungen, Was-wäre-wenn |
+| Übersicht | Vermögen, Ausgabentempo im laufenden Monat, nächste Buchungen, Budgets, Sparziele, Einnahmen und Ausgaben nach Monat und Kategorie, Vergleich mit dem Vorzeitraum |
+| Umsätze | Suche und Filter, Kategorie per Klick, auf ähnliche Umsätze anwenden, Aufteilen auf mehrere Kategorien, Schlagwörter, Notizen, Sammelbearbeitung, eigene Umsätze erfassen, CSV-Export |
+| Auswertung | Alle Kategorien über die Monate, bis zu den einzelnen Umsätzen. Jahresvergleich mit den größten Veränderungen, Summen je Schlagwort |
+| Steuer | Umsätze oder Teile davon nach Art markieren, auch über Regeln. Jahresliste zum Drucken und als CSV. Sie hilft beim Sammeln und bewertet nichts steuerlich |
+| Forecast | 3 bis 24 Monate mit Bandbreite, tiefster Kontostand, Warnschwelle, geplante Zahlungen, saisonale Ausgaben wie Weihnachten oder Urlaub, Was-wäre-wenn |
 | Verträge | Erkennt regelmäßige Zahlungen, Preisänderungen und beendete Verträge, erinnert an Kündigungsfristen |
 | Budgets | Monatliche Obergrenzen mit Stand und Durchschnitt |
-| Konten | Bankkonten, Karten, Depot, Bargeld, Kredite, auch ganz von Hand geführt |
+| Sparziele | Betrag und Termin je Ziel, nötige Rate, voraussichtlicher Zeitpunkt. Mehrere Ziele auf einem Konto werden der Reihe nach gefüllt |
+| Konten | Bankkonten, Karten, Bargeld, auch ganz von Hand geführt |
+| Depot | Positionen mit Stückzahl, Kurs, Wert, Kaufwert, Verlauf und Aufteilung, aus dem Bankabruf oder von Hand |
+| Kredite | Tilgungsplan je Monat, Restschuld im Vermögen, Sondertilgung und Anschlusszins durchspielen |
 | Import | DKB-CSV (Girokonto und Visa, altes und neues Format), CAMT.053, MT940, beliebige CSV mit Spaltenzuordnung, Vorschau, Rücknahme |
+| PayPal und Amazon | Dateien der Anbieter einlesen, dann stehen Händler oder Artikel am Umsatz statt nur „PayPal“. Summen ändern sich dadurch nicht |
 | Bankabruf | FinTS mit Freigabe in der Banking-App oder TAN, nur lesend |
 
 Im Hintergrund:
@@ -42,6 +47,8 @@ Im Hintergrund:
 - **Umbuchungen** zwischen eigenen Konten und Kreditkartenabrechnungen werden verknüpft und zählen nicht als Einnahme oder Ausgabe.
 - **Lücken fallen auf:** Passen gemeldete Kontostände und Umsätze nicht zusammen, erscheint ein Hinweis mit Zeitraum und Betrag.
 - **Kategorien** kommen aus eigenen Regeln, dann aus früheren Zuordnungen, zuletzt aus einer Liste bekannter Händler.
+
+**Noch nicht mit echten Daten erprobt:** Der Bankabruf ist nur gegen eine simulierte Bank getestet, das gilt auch für die Depotpositionen. Die Formate von PayPal und Amazon folgen öffentlichen Beschreibungen. Heißen die Spalten in deiner Datei anders, lassen sie sich beim Einlesen zuordnen.
 
 Weitere Vorschläge stehen in [docs/ideen.md](docs/ideen.md).
 

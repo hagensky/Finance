@@ -7,6 +7,7 @@ import hashlib
 import io
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 
 from ..textnorm import clean, normalize, normalize_iban
 
@@ -45,6 +46,18 @@ class RawTransaction:
 
 
 @dataclass
+class Position:
+    """Eine Depotposition."""
+
+    name: str
+    isin: str
+    quantity: Decimal
+    price: Decimal  # Kurs in Euro
+    value_cents: int
+    cost_cents: int | None = None  # gezahlter Kaufpreis der ganzen Position
+
+
+@dataclass
 class ParsedStatement:
     format: str
     transactions: list[RawTransaction] = field(default_factory=list)
@@ -58,6 +71,7 @@ class ParsedStatement:
     balance_intraday: bool = False  # Stand beim Export, nicht zum Tagesende
     pending_skipped: int = 0
     warnings: list[str] = field(default_factory=list)
+    positions: list[Position] | None = None  # nur bei Depots: der vollständige Bestand
 
 
 def decode(data: bytes) -> str:

@@ -12,6 +12,9 @@ import { Accounts } from "./pages/accounts.js";
 import { Imports } from "./pages/imports.js";
 import { Bank } from "./pages/bank.js";
 import { Categories } from "./pages/categories.js";
+import { Goals } from "./pages/goals.js";
+import { Depot } from "./pages/depot.js";
+import { Loan } from "./pages/loan.js";
 import { Settings } from "./pages/settings.js";
 
 // [Adresse, Titel, Symbol, Komponente]
@@ -22,6 +25,7 @@ const PAGES = [
   ["forecast", "Forecast", "trend", Forecast],
   ["vertraege", "Verträge", "repeat", Contracts],
   ["budgets", "Budgets", "gauge", Budgets],
+  ["sparziele", "Sparziele", "target", Goals],
 ];
 const ADMIN = [
   ["konten", "Konten", "wallet", Accounts],
@@ -30,6 +34,9 @@ const ADMIN = [
   ["kategorien", "Kategorien & Regeln", "tag", Categories],
   ["einstellungen", "Einstellungen", "settings", Settings],
 ];
+
+// Seiten zu einem einzelnen Konto; im Menü ist dann „Konten“ markiert.
+const ACCOUNT_PAGES = [["depot", "Depot", null, Depot], ["kredit", "Kredit", null, Loan]];
 
 function NavLink({ page, current }) {
   const [path, title, icon] = page;
@@ -49,8 +56,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const [route, setRoute] = useState(readRoute);
   const [shared, setShared] = useState(null);
   const reload = useCallback(async () => {
-    const [accounts, categories] = await Promise.all([api("/accounts"), api("/categories")]);
-    setShared({ accounts, categories });
+    const [accounts, categories, tags, taxTypes] = await Promise.all(["/accounts", "/categories", "/tags", "/tax/types"].map((path) => api(path)));
+    setShared({ accounts, categories, tags, taxTypes });
   }, []);
   useEffect(() => {
     reload().catch((error) => error.status !== 401 && toast(error.message, { kind: "error" }));
@@ -58,26 +65,27 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
   }, []);
-  const current = [...PAGES, ...ADMIN].find((p) => p[0] === route.page) || PAGES[0];
+  const current = [...PAGES, ...ADMIN, ...ACCOUNT_PAGES].find((p) => p[0] === route.page) || PAGES[0];
+  const marked = ACCOUNT_PAGES.includes(current) ? "konten" : current[0];
   useEffect(() => {
     document.title = `${current[1]} · Finanzen`;
     scrollTo(0, 0);
   }, [current[0]]);
 
-  return html`<${Store.Provider} value=${{ accounts: [], categories: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey }}>
+  return html`<${Store.Provider} value=${{ accounts: [], categories: [], tags: [], taxTypes: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey }}>
     <div class="shell">
       <nav class="sidebar" aria-label="Hauptmenü">
         <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
-        ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${current[0]} />`)}
+        ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${marked} />`)}
         <div class="nav-label">Verwalten</div>
-        ${ADMIN.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${current[0]} />`)}
+        ${ADMIN.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${marked} />`)}
         ${(!session.demo || onQuit) && html`<div class="sidebar-foot">
           ${!session.demo && html`<button class="quiet" onClick=${onLogout}><${Icon} name="logout" />Abmelden</button>`}
           ${onQuit && html`<button class="quiet" onClick=${onQuit}><${Icon} name="power" />Beenden</button>`}</div>`}
       </nav>
       <div>
         ${session.demo && html`<div class="demo-bar"><strong>Demo-Modus:</strong> Alle Personen, Konten und Umsätze sind erfunden. Änderungen werden beim Beenden verworfen.</div>`}
-        <main>${shared ? html`<${Page} key=${current[0]} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
+        <main>${shared ? html`<${Page} key=${`${current[0]}${marked === "konten" ? route.params.id || "" : ""}`} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
       </div>
     </div>
     <${Overlays} />

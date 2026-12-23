@@ -1,6 +1,7 @@
 import { api } from "../api.js";
 import { AccountSelect, Check, Field, FormError, Icon, Notice, PageHead, Spinner, confirmAction, toast, useStore } from "../components.js";
 import { count, dateDe, dateTimeDe, eur, html, link, signed, useApi, useRef, useState } from "../util.js";
+import { OrderHelp, OrderOverview, OrderPreview } from "./orders.js";
 
 const COLUMNS = [
   ["booking_date", "Buchungsdatum *"], ["amount", "Betrag *"], ["debit", "Soll (falls getrennt)"], ["credit", "Haben (falls getrennt)"], ["counterparty", "Empfänger oder Auftraggeber"],
@@ -17,6 +18,8 @@ export function Imports() {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [orders, setOrders] = useState(null); // Datei von PayPal oder Amazon: {file, provider}
+  const [ordersVersion, setOrdersVersion] = useState(0);
 
   const send = async (nextFile, changes = {}) => {
     setBusy(true);
@@ -31,13 +34,18 @@ export function Imports() {
     if (newAccount) form.append("new_account", "true");
     else if (accountId) form.append("account_id", accountId);
     if (mapping) form.append("mapping", JSON.stringify(mapping));
+    if (changes.as_statement) form.append("as_statement", "true");
     try {
-      setPreview({ ...(await api("/imports/preview", { form })), new_account: newAccount });
-      setFile(nextFile);
+      const result = await api("/imports/preview", { form });
+      if (result.provider) { close(); setOrders({ file: nextFile, provider: result.provider }); } else {
+        setOrders(null);
+        setPreview({ ...result, new_account: newAccount });
+        setFile(nextFile);
+      }
     } catch (e) { setError(e.message); }
     setBusy(false);
   };
-  const close = () => { setFile(null); setPreview(null); setError(null); };
+  const close = () => { setFile(null); setPreview(null); setError(null); setOrders(null); };
   const undo = async (item) => {
     if (!(await confirmAction({ title: "Import zurücknehmen?", text: `Alles aus „${item.label}“ wird entfernt${item.current_count ? ` (${count(item.current_count, "Umsatz", "Umsätze")})` : ""}, auch der gemeldete Kontostand. Von Hand erfasste Umsätze, die der Import ergänzt hat, bekommen ihre alten Angaben zurück. Vorher wird eine Sicherung angelegt.`, confirm: "Zurücknehmen" }))) return;
     try {
@@ -52,12 +60,21 @@ export function Imports() {
     toast(`${count(result.new + result.merged, "Umsatz", "Umsätze")} übernommen${result.duplicates ? `, ${result.duplicates} schon vorhanden` : ""}.`, { action: { label: "Ansehen", run: () => { location.hash = link("umsaetze", { import_id: result.import_id, period: "all" }); } } });
   };
 
-  return html`<${PageHead} title="Datei-Import" text="Umsatzlisten der DKB (Girokonto und Visa, CSV), Dateien anderer Banken als CSV, CAMT.053 oder MT940. Nichts verlässt deinen Rechner." />
+  const ordersDone = async (result) => {
+    close();
+    setOrdersVersion((v) => v + 1);
+    await reloadStore();
+    toast(`${result.new ? `${count(result.new, "Zahlung", "Zahlungen")} übernommen` : "Keine neuen Zahlungen"}, ${count(result.linked, "Umsatz", "Umsätze")} zugeordnet${result.unclear ? `, ${result.unclear} noch unklar` : ""}.`);
+  };
+
+  return html`<${PageHead} title="Datei-Import" text="Umsatzlisten der DKB (Girokonto und Visa, CSV), Dateien anderer Banken als CSV, CAMT.053 oder MT940, dazu Berichte von PayPal und Amazon. Nichts verlässt deinen Rechner." />
     <${FormError} error=${error} />
-    ${preview ? html`<${Preview} key=${file.name} file=${file} preview=${preview} busy=${busy} update=${(changes) => send(file, changes)} onClose=${close} onDone=${done} />` : html`<${Dropzone} busy=${busy} onFile=${send} />
+    ${orders ? html`<${OrderPreview} key=${`${orders.file.name}${orders.provider}`} ...${orders} onClose=${close} onDone=${ordersDone} onStatement=${() => send(orders.file, { as_statement: true })} />`
+    : preview ? html`<${Preview} key=${file.name} file=${file} preview=${preview} busy=${busy} update=${(changes) => send(file, changes)} onClose=${close} onDone=${done} onOrders=${(provider) => { const from = file; close(); setOrders({ file: from, provider }); }} />` : html`<${Dropzone} busy=${busy} onFile=${send} />
       <details class="card"><summary>So kommst du bei der DKB an die Datei</summary><ol style="margin-top:10px">
         <li>Im Browser bei der DKB anmelden und das Konto oder die Karte öffnen.</li><li>Zeitraum wählen, dann bei den Umsätzen auf „Export“ oder das Download-Symbol gehen und CSV wählen.</li>
-        <li>Die Datei hier ablegen. Überschneidungen mit früheren Importen sind unproblematisch, Doppeltes wird erkannt.</li></ol></details>`}
+        <li>Die Datei hier ablegen. Überschneidungen mit früheren Importen sind unproblematisch, Doppeltes wird erkannt.</li></ol></details><${OrderHelp} />`}
+    <${OrderOverview} version=${ordersVersion} />
     <section class="card"><header class="card-head"><h2>Bisherige Importe und Abrufe</h2></header>
       ${!history ? html`<${Spinner} />` : !history.length ? html`<p class="empty">Noch nichts importiert.</p>` : html`<div class="table-scroll"><table>
         <thead><tr><th>Zeitpunkt</th><th>Quelle</th><th>Konto</th><th class="num">Neu</th><th class="num">Schon vorhanden</th><th></th></tr></thead>
@@ -72,11 +89,11 @@ function Dropzone({ onFile, busy }) {
   return html`<div class=${`dropzone ${over ? "over" : ""}`} onDragOver=${(e) => { e.preventDefault(); setOver(true); }} onDragLeave=${() => setOver(false)} onDrop=${drop}>
     <${Icon} name="upload" /><strong>Datei hierher ziehen</strong><span class="muted">oder</span>
     <button class="primary" disabled=${busy} onClick=${() => input.current.click()}>${busy ? "Wird gelesen …" : "Datei auswählen"}</button>
-    <input ref=${input} type="file" hidden accept=".csv,.txt,.xml,.sta,.mt940,.940" onChange=${(e) => { if (e.target.files[0]) onFile(e.target.files[0]); e.target.value = ""; }} />
+    <input ref=${input} type="file" hidden accept=".csv,.txt,.xml,.sta,.mt940,.940,.zip" onChange=${(e) => { if (e.target.files[0]) onFile(e.target.files[0]); e.target.value = ""; }} />
   </div>`;
 }
 
-function Preview({ file, preview, busy, update, onClose, onDone }) {
+function Preview({ file, preview, busy, update, onClose, onDone, onOrders }) {
   const { mapping, table, items = [], suggested_account: suggested } = preview;
   const [name, setName] = useState(suggested?.name || file.name.replace(/\.[^.]+$/, ""));
   // Abweichungen vom Vorschlag: true = übernehmen, false = weglassen
@@ -113,6 +130,7 @@ function Preview({ file, preview, busy, update, onClose, onDone }) {
       ${mapping && html`<${Mapping} mapping=${mapping} table=${table} onChange=${setMapping} />`}
       <${FormError} error=${error} />
       <div class="row"><button class="primary" disabled=${saving || busy || (!total && preview.balance_cents == null)} onClick=${commit}>${saving ? "Wird übernommen …" : total ? `${count(total, "Umsatz", "Umsätze")} übernehmen` : "Nur Kontostand übernehmen"}</button><button onClick=${onClose}>Abbrechen</button></div>
+      ${mapping && html`<p class="hint">Ist die Datei kein Kontoauszug, sondern eine Liste von Zahlungen oder Bestellungen? <button class="link" onClick=${() => onOrders("paypal")}>Als PayPal-Datei lesen</button> · <button class="link" onClick=${() => onOrders("amazon")}>Als Amazon-Datei lesen</button></p>`}
     </section>
     ${items.length > 0 && html`<section class="card" aria-busy=${busy}><header class="card-head"><h2>Vorschau</h2></header>
       <div class="table-scroll"><table class="tx-table"><thead><tr><th class="col-check"></th><th>Datum</th><th>Empfänger oder Auftraggeber</th><th>Einordnung</th><th class="num">Betrag</th></tr></thead>

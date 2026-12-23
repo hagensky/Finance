@@ -10,13 +10,15 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..importers.base import RawTransaction
-from ..services.categorize import Categorizer, recategorize
+from ..services import enrich, marks, orders
+from ..services.categorize import KEY, Categorizer, recategorize
 from ..services.ingest import insert_transaction
-from ..services.transfers import link_transfers, release_orphans
+from ..services.transfers import release_orphans
 from ..textnorm import counterparty_key
-from .deps import Accounts, Db, require, update_row
+from .deps import Accounts, Db, TaxType, csv_amount, csv_download, csv_safe, require, update_row
 
 router = APIRouter(prefix="/api/transactions", tags=["Umsätze"])
+TagNames = Annotated[list[Annotated[str, Field(max_length=marks.MAX_TAG_LENGTH)]], Field(max_length=30)]
 
 
 class TransactionIn(BaseModel):
@@ -27,6 +29,8 @@ class TransactionIn(BaseModel):
     purpose: str = Field("", max_length=1000)
     category_id: int | None = None
     note: str = ""
+    tags: TagNames = []
+    tax_type: TaxType | None = None
 
 
 class TransactionPatch(BaseModel):
@@ -48,6 +52,23 @@ class BulkIn(BaseModel):
     category_id: int | None = None
     set_category: bool = False
     excluded: bool | None = None
+    add_tags: TagNames = []
+    remove_tags: TagNames = []
+    tax_type: TaxType | None = None
+    set_tax: bool = False
+
+
+class TagsIn(BaseModel):
+    tags: TagNames
+
+
+class TaxIn(BaseModel):
+    tax_type: TaxType | None
+    amount_cents: int | None = None  # nur dieser Teil des Umsatzes zählt
+
+
+class OrdersIn(BaseModel):
+    order_ids: list[int] = Field(max_length=100)
 
 
 class SplitIn(BaseModel):
@@ -64,6 +85,7 @@ class Filters:
         accounts: Accounts,
         q: str = "",
         category: str = "",
+        direct: Annotated[bool, Query(description="Nur die Kategorie selbst, ohne ihre Unterkategorien")] = False,
         kind: Literal["", "income", "expense", "transfer"] = "",
         date_from: Annotated[date | None, Query(alias="from")] = None,
         date_to: Annotated[date | None, Query(alias="to")] = None,
@@ -71,6 +93,8 @@ class Filters:
         amount_max: int | None = None,
         recurring_id: int | None = None,
         import_id: int | None = None,
+        tag: int | None = None,
+        tax: str = "",
     ) -> None:
         conditions, self.parameters = ["1 = 1"], []
 
@@ -81,7 +105,7 @@ class Filters:
         if accounts:
             add(f"t.account_id IN ({','.join('?' * len(accounts))})", *accounts)
         for word in q.split():
-            add("instr(fold(t.counterparty || ' ' || t.purpose || ' ' || t.note || ' ' || t.booking_type || ' ' || "
+            add("instr(fold(t.counterparty || ' ' || t.merchant || ' ' || t.merchant_items || ' ' || t.purpose || ' ' || t.note || ' ' || t.booking_type || ' ' || "
                 "t.counterparty_iban || ' ' || REPLACE(printf('%.2f', ABS(t.amount_cents) / 100.0), '.', ',')), ?) > 0",
                 word.casefold())
         if category == "none":
@@ -92,8 +116,9 @@ class Filters:
             except ValueError as exc:
                 raise HTTPException(422, "Ungültige Kategorie.") from exc
             family = "SELECT id FROM categories WHERE id = ? OR parent_id = ?"
+            chosen = (category_id, None if direct else category_id)
             add(f"(t.category_id IN ({family}) OR EXISTS (SELECT 1 FROM transaction_splits s "
-                f"WHERE s.transaction_id = t.id AND s.category_id IN ({family})))", *([category_id] * 4))
+                f"WHERE s.transaction_id = t.id AND s.category_id IN ({family})))", *chosen, *chosen)
         if kind:
             add("COALESCE(c.kind, CASE WHEN t.amount_cents > 0 THEN 'income' ELSE 'expense' END) = ?", kind)
         if date_from:
@@ -108,6 +133,12 @@ class Filters:
             add("t.recurring_id = ?", recurring_id)
         if import_id is not None:
             add("t.import_id = ?", import_id)
+        if tag is not None:
+            add("t.id IN (SELECT transaction_id FROM current_tags WHERE tag_id = ?)", tag)
+        if tax == "any":
+            add("t.tax_type IS NOT NULL")
+        elif tax:
+            add("t.tax_type = ?", tax)
         self.where = " AND ".join(conditions)
 
 
@@ -121,18 +152,20 @@ _FROM = """FROM transactions t
            LEFT JOIN recurring r ON r.id = t.recurring_id"""
 _SELECT = """SELECT t.*, a.name AS account_name, a.type AS account_type, c.name AS category_name, c.kind AS category_kind,
                     p.name AS parent_name, pa.name AS peer_account_name, r.name AS recurring_name"""
+_NAME = "CASE WHEN t.merchant <> '' THEN t.merchant ELSE t.counterparty END"
 _SORT = {
     "date": "t.booking_date DESC, t.id DESC", "-date": "t.booking_date, t.id",
     "amount": "t.amount_cents DESC, t.id DESC", "-amount": "t.amount_cents, t.id DESC",
-    "counterparty": "t.counterparty COLLATE NOCASE, t.booking_date DESC",
-    "-counterparty": "t.counterparty COLLATE NOCASE DESC, t.booking_date DESC",
+    "counterparty": f"{_NAME} COLLATE NOCASE, t.booking_date DESC",
+    "-counterparty": f"{_NAME} COLLATE NOCASE DESC, t.booking_date DESC",
 }
 
 
-def _with_splits(conn, items: list[dict]) -> list[dict]:
+def _with_details(conn, items: list[dict]) -> list[dict]:
+    """Aufteilung und Schlagwörter ergänzen."""
     by_id = {t["id"]: t for t in items}
     for item in items:
-        item["splits"] = []
+        item["splits"], item["tags"] = [], []
         for internal in ("fingerprint", "merged_original"):
             item.pop(internal, None)
     if by_id:
@@ -140,6 +173,10 @@ def _with_splits(conn, items: list[dict]) -> list[dict]:
             f"""SELECT s.*, c.name AS category_name FROM transaction_splits s LEFT JOIN categories c ON c.id = s.category_id
                  WHERE s.transaction_id IN ({','.join('?' * len(by_id))}) ORDER BY s.id""", list(by_id)):
             by_id[split["transaction_id"]]["splits"].append(dict(split))
+        for row in conn.execute(
+            f"""SELECT c.transaction_id, g.name FROM current_tags c JOIN tags g ON g.id = c.tag_id
+                 WHERE c.transaction_id IN ({','.join('?' * len(by_id))}) ORDER BY g.name_key""", list(by_id)):
+            by_id[row["transaction_id"]]["tags"].append(row["name"])
     return items
 
 
@@ -156,12 +193,7 @@ def list_transactions(
     items = db.rows(conn.execute(
         f"{_SELECT} {_FROM} WHERE {filters.where} ORDER BY {_SORT.get(sort, _SORT['date'])} LIMIT ? OFFSET ?",
         [*filters.parameters, limit, offset]))
-    return {**dict(totals), "items": _with_splits(conn, items)}
-
-
-def _csv_safe(text: str) -> str:
-    """Tabellenprogramme führen Zellen mit =, +, - oder @ am Anfang als Formel aus."""
-    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t") else text
+    return {**dict(totals), "items": _with_details(conn, items)}
 
 
 @router.get("/export.csv")
@@ -169,21 +201,21 @@ def export_csv(conn: Db, filters: FilterSet) -> Response:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow(["Buchungsdatum", "Wertstellung", "Konto", "Empfänger/Auftraggeber", "Verwendungszweck", "IBAN",
-                     "Hauptkategorie", "Kategorie", "Betrag", "Notiz"])
+                     "Hauptkategorie", "Kategorie", "Betrag", "Notiz", "Händler", "Artikel", "Schlagwörter", "Steuer"])
     items = db.rows(conn.execute(f"{_SELECT} {_FROM} WHERE {filters.where} ORDER BY t.booking_date, t.id",
                                  filters.parameters))
     for start in range(0, len(items), 500):
-        _with_splits(conn, items[start:start + 500])
+        _with_details(conn, items[start:start + 500])
     for t in items:
         parts = t["splits"] or [{"amount_cents": t["amount_cents"], "category_name": t["category_name"], "note": ""}]
         for part in parts:
-            amount = f"{part['amount_cents'] / 100:.2f}".replace(".", ",")
-            writer.writerow([t["booking_date"], t["value_date"] or "", t["account_name"], _csv_safe(t["counterparty"]),
-                             _csv_safe(t["purpose"]), t["counterparty_iban"], "" if t["splits"] else t["parent_name"] or "",
-                             part["category_name"] or "", amount, _csv_safe(part["note"] or t["note"])])
-    return Response(
-        "\ufeff" + buffer.getvalue(), media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="umsaetze-{date.today()}.csv"'})
+            amount = csv_amount(part["amount_cents"])
+            writer.writerow([t["booking_date"], t["value_date"] or "", t["account_name"], csv_safe(t["counterparty"]),
+                             csv_safe(t["purpose"]), t["counterparty_iban"], "" if t["splits"] else t["parent_name"] or "",
+                             part["category_name"] or "", amount, csv_safe(part["note"] or t["note"]),
+                             csv_safe(t["merchant"]), csv_safe(t["merchant_items"]), csv_safe(", ".join(t["tags"])),
+                             marks.TAX_TYPES.get(t["tax_type"], "")])
+    return csv_download(buffer.getvalue(), f"umsaetze-{date.today()}.csv")
 
 
 @router.post("", status_code=201)
@@ -198,7 +230,10 @@ def create_transaction(body: TransactionIn, conn: Db) -> dict:
     transaction_id = insert_transaction(conn, raw, body.account_id, "manual", category_id=body.category_id,
                                         categorizer=Categorizer(conn))
     conn.execute("UPDATE transactions SET note = ? WHERE id = ?", (body.note, transaction_id))
-    link_transfers(conn)
+    enrich.new_transactions(conn, [transaction_id])
+    marks.add_tags(conn, [transaction_id], body.tags)
+    if body.tax_type:
+        marks.set_tax(conn, transaction_id, body.tax_type, None)
     return {"id": transaction_id}
 
 
@@ -221,17 +256,18 @@ def update_transaction(transaction_id: int, body: TransactionPatch, conn: Db) ->
             booking_date=date.fromisoformat(merged["booking_date"]),
             **{k: merged[k] for k in ("amount_cents", "counterparty", "purpose", "end_to_end_ref")}).fingerprint
     update_row(conn, "transactions", transaction_id, values)
+    marks.drop_invalid_tax_amount(conn, transaction_id)
     return {"ok": True}
 
 
 def _set_category(conn, ids: list[int], category_id: int | None) -> None:
     """Kategorie von Hand setzen. Verlässt ein Umsatz die Umbuchungen, wird auch die Gegenbuchung gelöst."""
     kind = require(conn, "categories", category_id, "Kategorie")["kind"] if category_id is not None else None
-    marks = ",".join("?" * len(ids))
+    chosen = ",".join("?" * len(ids))
     if kind != "transfer":
         peers = [r[0] for r in conn.execute(
-            f"SELECT transfer_peer_id FROM transactions WHERE id IN ({marks}) AND transfer_peer_id IS NOT NULL", ids)]
-        conn.execute(f"UPDATE transactions SET transfer_peer_id = NULL WHERE id IN ({marks})", ids)
+            f"SELECT transfer_peer_id FROM transactions WHERE id IN ({chosen}) AND transfer_peer_id IS NOT NULL", ids)]
+        conn.execute(f"UPDATE transactions SET transfer_peer_id = NULL WHERE id IN ({chosen})", ids)
         for peer in peers:
             conn.execute(
                 "UPDATE transactions SET transfer_peer_id = NULL, "
@@ -239,9 +275,9 @@ def _set_category(conn, ids: list[int], category_id: int | None) -> None:
                 "category_source = CASE WHEN category_source = 'transfer' THEN NULL ELSE category_source END WHERE id = ?",
                 (peer,))
         recategorize(conn, peers)
-    conn.execute(f"DELETE FROM transaction_splits WHERE transaction_id IN ({marks})", ids)
+    conn.execute(f"DELETE FROM transaction_splits WHERE transaction_id IN ({chosen})", ids)
     source = "manual" if category_id is not None else None
-    conn.execute(f"UPDATE transactions SET category_id = ?, category_source = ? WHERE id IN ({marks})",
+    conn.execute(f"UPDATE transactions SET category_id = ?, category_source = ?, split_by_hand = 0 WHERE id IN ({chosen})",
                  (category_id, source, *ids))
 
 
@@ -250,14 +286,16 @@ def set_category(transaction_id: int, body: CategoryIn, conn: Db) -> dict:
     current = require(conn, "transactions", transaction_id, "Umsatz")
     _set_category(conn, [transaction_id], body.category_id)
     similar = []
-    if current["counterparty_key"] and body.category_id is not None:
+    key = current["merchant_key"] or current["counterparty_key"]
+    if key and body.category_id is not None:
         similar = [r["id"] for r in conn.execute(
-            """SELECT id FROM transactions WHERE counterparty_key = ? AND (amount_cents > 0) = ? AND id <> ?
-                  AND COALESCE(category_source, '') NOT IN ('manual', 'transfer') AND COALESCE(category_id, 0) <> ?""",
-            (current["counterparty_key"], current["amount_cents"] > 0, transaction_id, body.category_id))]
+            f"""SELECT id FROM transactions WHERE {KEY} = ? AND (amount_cents > 0) = ? AND id <> ?
+                   AND COALESCE(category_source, '') NOT IN ('manual', 'transfer') AND COALESCE(category_id, 0) <> ?""",
+            (key, current["amount_cents"] > 0, transaction_id, body.category_id))]
     if body.apply_similar and similar:
         conn.executemany("UPDATE transactions SET category_id = ?, category_source = 'learned' WHERE id = ?",
                          [(body.category_id, i) for i in similar])
+        orders.split_mixed(conn, similar)
         return {"ok": True, "similar": 0, "changed": len(similar)}
     return {"ok": True, "similar": len(similar), "changed": 0}
 
@@ -268,6 +306,45 @@ def bulk_update(body: BulkIn, conn: Db) -> dict:
         _set_category(conn, body.ids, body.category_id)
     if body.excluded is not None:
         conn.executemany("UPDATE transactions SET excluded = ? WHERE id = ?", [(body.excluded, i) for i in body.ids])
+    marks.add_tags(conn, body.ids, body.add_tags)
+    marks.remove_tags(conn, body.ids, body.remove_tags)
+    if body.set_tax:
+        for row in conn.execute(f"SELECT id, tax_type FROM transactions WHERE id IN ({','.join('?' * len(body.ids))})",
+                                body.ids).fetchall():
+            if row["tax_type"] != body.tax_type:  # Ein schon eingetragener Teilbetrag bleibt sonst erhalten.
+                marks.set_tax(conn, row["id"], body.tax_type, None)
+    return {"ok": True}
+
+
+@router.put("/{transaction_id}/tags")
+def set_tags(transaction_id: int, body: TagsIn, conn: Db) -> dict:
+    require(conn, "transactions", transaction_id, "Umsatz")
+    marks.set_tags(conn, transaction_id, body.tags)
+    return {"ok": True}
+
+
+@router.put("/{transaction_id}/tax")
+def set_tax(transaction_id: int, body: TaxIn, conn: Db) -> dict:
+    require(conn, "transactions", transaction_id, "Umsatz")
+    try:
+        marks.set_tax(conn, transaction_id, body.tax_type, body.amount_cents)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"ok": True}
+
+
+@router.get("/{transaction_id}/orders")
+def get_orders(transaction_id: int, conn: Db) -> dict:
+    require(conn, "transactions", transaction_id, "Umsatz")
+    return orders.for_transaction(conn, transaction_id)
+
+
+@router.put("/{transaction_id}/orders")
+def set_orders(transaction_id: int, body: OrdersIn, conn: Db) -> dict:
+    require(conn, "transactions", transaction_id, "Umsatz")
+    for order_id in body.order_ids:
+        require(conn, "orders", order_id, "Zahlung")
+    orders.link(conn, transaction_id, body.order_ids)
     return {"ok": True}
 
 
@@ -282,6 +359,7 @@ def set_splits(transaction_id: int, body: list[SplitIn], conn: Db) -> dict:
     conn.executemany(
         "INSERT INTO transaction_splits(transaction_id, category_id, amount_cents, note) VALUES (?, ?, ?, ?)",
         [(transaction_id, s.category_id, s.amount_cents, s.note) for s in body])
+    conn.execute("UPDATE transactions SET split_by_hand = 1 WHERE id = ?", (transaction_id,))
     return {"ok": True}
 
 

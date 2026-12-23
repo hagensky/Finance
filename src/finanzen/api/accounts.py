@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..services import ledger
+from ..services import holdings, ledger
 from ..services.transfers import link_transfers, release_orphans
 from ..textnorm import normalize_iban
 from .deps import Db, require, update_row
@@ -113,6 +113,9 @@ def set_balance(account_id: int, body: BalanceIn, conn: Db) -> dict:
     require(conn, "accounts", account_id, "Konto")
     if body.date > date.today():
         raise HTTPException(422, "Der Kontostand darf nicht in der Zukunft liegen.")
+    if holdings.has_day(conn, account_id, body.date):
+        raise HTTPException(409, "Für diesen Tag sind die Positionen des Depots gespeichert, sie ergeben den Kontostand. "
+                                 "Bitte dort ändern.")
     ledger.set_anchor(conn, account_id, body.date, body.amount_cents, "manual")
     return {"ok": True}
 
@@ -127,8 +130,10 @@ def list_anchors(account_id: int, conn: Db) -> list[dict]:
 
 @router.delete("/{account_id}/anchors/{anchor_id}")
 def delete_anchor(account_id: int, anchor_id: int, conn: Db) -> dict:
+    anchor = require(conn, "balance_anchors", anchor_id, "Kontostand")
+    if anchor["account_id"] != account_id:
+        raise HTTPException(404, "Kontostand nicht gefunden.")
     # Auch verdrängte Meldungen desselben Tages entfernen, sonst käme eine davon wieder zum Vorschein.
-    conn.execute("DELETE FROM balance_anchors WHERE account_id = :account AND date = "
-                 "(SELECT date FROM balance_anchors WHERE id = :id AND account_id = :account)",
-                 {"account": account_id, "id": anchor_id})
+    conn.execute("DELETE FROM balance_anchors WHERE account_id = ? AND date = ?", (account_id, anchor["date"]))
+    holdings.remove_day(conn, account_id, anchor["date"])
     return {"ok": True}

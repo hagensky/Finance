@@ -2,6 +2,7 @@ import json
 import sqlite3
 import time
 from datetime import date, timedelta
+from decimal import Decimal
 
 import fake_bank
 import pytest
@@ -11,6 +12,7 @@ from fints.models import SEPAAccount
 from finanzen.banking.base import BankError, ConnectionSettings, FetchedAccount, FetchResult
 from finanzen.banking.fints_connector import FinTSConnector
 from finanzen.banking.sync import store_result
+from finanzen.services import holdings
 
 
 class Autopilot:
@@ -64,6 +66,50 @@ def test_full_fetch_with_app_approval(bank):
     assert card.statement.balance_cents == -1240
     assert savings.statement.account_type == "savings"
     assert result.tan_mechanism == "940"
+
+
+@pytest.mark.parametrize("with_tan", [False, True])
+def test_depot_positions(conn, with_tan):
+    server = fake_bank.FakeBank(depot=fake_bank.DEPOT_STATEMENT, depot_tan=with_tan)
+    try:
+        connector, pilot = FinTSConnector(settings(server)), Autopilot()
+        result = connector.fetch(pilot, date(2026, 12, 1))
+    finally:
+        server.close()
+    assert (("app", "Bitte bestätige die Depotabfrage.", True) in pilot.log) == with_tan
+    depot = result.accounts[-1]
+    assert (depot.error, depot.statement.account_type, depot.statement.balance_cents) == (None, "depot", 1609267)
+    etf, bond = depot.statement.positions
+    assert (etf.name, etf.isin, etf.quantity, etf.value_cents, etf.cost_cents) == (
+        "BEISPIEL ETF ÜBERSEE", "XF0000000001", Decimal("135.25"), 1326667, 1109997)
+    assert (bond.name, bond.quantity, bond.price, bond.value_cents, bond.cost_cents) == (
+        "MUSTER ANLEIHE 26/36", 1, 2826, 282600, None)
+    assert connector.diagnostics["accounts"][-1]["positions"] == {"count": 2, "isin": 2, "cost": 1}
+
+    connection = conn.execute("INSERT INTO bank_connections(name, bank_code, url, login_name, created_at) VALUES ('DKB', '', '', '', '')").lastrowid
+    account = next(a["account_id"] for a in store_result(conn, connection, result) if a["name"] == "DKB Broker")
+    shown = holdings.overview(conn, account, date.today())
+    assert shown["sum_cents"] == shown["balance_cents"] == 1609267
+    assert [p["name"] for p in shown["positions"]] == ["BEISPIEL ETF ÜBERSEE", "MUSTER ANLEIHE 26/36"]
+
+
+@pytest.mark.parametrize("answer", ["0020", ":16R:GENL\n:16S:GENL\n-\n"])
+def test_unreadable_depot_is_an_error_and_not_zero(answer):
+    server = fake_bank.FakeBank(depot=answer)
+    try:
+        depot = FinTSConnector(settings(server)).fetch(Autopilot(), date(2026, 12, 1)).accounts[-1]
+    finally:
+        server.close()
+    assert "Abruf nicht möglich" in depot.error and depot.statement.balance_cents is None
+
+
+def test_empty_depot():
+    server = fake_bank.FakeBank(depot="3010")
+    try:
+        depot = FinTSConnector(settings(server)).fetch(Autopilot(), date(2026, 12, 1)).accounts[-1]
+    finally:
+        server.close()
+    assert (depot.error, depot.statement.positions, depot.statement.balance_cents) == (None, [], 0)
 
 
 def test_second_fetch_reuses_saved_state(bank):
