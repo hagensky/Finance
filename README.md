@@ -22,7 +22,7 @@ uv run finanzen
 
 Der Browser öffnet sich unter <http://localhost:8765>. Alternativ `start.sh` (Linux, macOS) oder `start.bat` (Windows) aufrufen.
 
-1. **Passwort festlegen.** Es schützt die Anwendung und hat nichts mit dem Online-Banking zu tun.
+1. **Passwort festlegen.** Es verschlüsselt deine Daten und hat nichts mit dem Online-Banking zu tun. Danach erscheint ein Wiederherstellungsschlüssel. Bewahre ihn getrennt vom Rechner auf.
 2. **Umsätze hereinholen.** Am schnellsten geht der Datei-Import: bei der DKB die Umsatzliste als CSV herunterladen und auf die Seite „Datei-Import“ ziehen.
 3. **Bank verbinden.** Der direkte Abruf braucht einmalig eine kostenlose Registrierungsnummer, die bis zu zwei Wochen dauern kann. Am besten gleich beantragen: [Anleitung](docs/bank-anbindung.md).
 
@@ -61,9 +61,17 @@ Außerhalb dieses Ordners, damit sie nie versehentlich ins Repository geraten:
 | Windows | `%APPDATA%\Finanzen` |
 
 - Vor jedem Import und Abruf entsteht eine Sicherung unter `backups/`, die letzten 20 bleiben erhalten. Von Hand: `uv run finanzen sicherung`.
-- **Wiederherstellen:** Anwendung beenden, `finanzen.db` durch die gewünschte Sicherung ersetzen und `finanzen.db-wal` sowie `finanzen.db-shm` löschen, falls vorhanden.
-- **Passwort vergessen:** `uv run finanzen passwort`.
-- Die Datenbank ist nicht eigens verschlüsselt. Eine verschlüsselte Festplatte wird empfohlen.
+- **Wiederherstellen:** Anwendung beenden, dann `uv run finanzen wiederherstellen`. Es erscheint eine Auswahl der vorhandenen Sicherungen. Für eine Datei von einem anderen Laufwerk ihren Pfad anhängen. Gebraucht wird das Passwort vom Zeitpunkt der Sicherung oder der Wiederherstellungsschlüssel. Der bisherige Stand wird vorher selbst gesichert.
+
+## Verschlüsselung
+
+Datenbank und Sicherungen sind mit SQLCipher (AES-256) verschlüsselt. Nach jedem Start ist die Datenbank gesperrt, bis du dich anmeldest.
+
+- **Passwort vergessen:** Auf der Anmeldeseite „Passwort vergessen?“ wählen und mit dem Wiederherstellungsschlüssel ein neues setzen. **Ohne Passwort und ohne Wiederherstellungsschlüssel sind die Daten verloren**, daran lässt sich nichts ändern.
+- **Schlüsseldatei:** Neben `finanzen.db` liegt `finanzen.schluessel`. Beide gehören zusammen, die eine ist ohne die andere wertlos. Sicherungen (`.sicherung`) enthalten beides. Kopiere deshalb Sicherungen, nicht einzelne Dateien.
+- **Neues Passwort:** Es gilt sofort, ältere Sicherungen behalten aber ihr damaliges Passwort. Wer ein altes Passwort kennt und eine Sicherung aus dieser Zeit besitzt, kann damit auch eine Kopie der aktuellen Datenbank öffnen.
+- **Umstieg von einer Version ohne Verschlüsselung:** Die erste Anmeldung verschlüsselt Datenbank und vorhandene Sicherungen. Kopien, die du früher woanders abgelegt hast, bleiben lesbar. Lösche sie und lege neue an. Reste der alten Dateien können auf der Festplatte noch auffindbar sein, bis sie überschrieben werden.
+- **Was sie nicht leistet:** Heruntergeladene Kontoauszüge und exportierte CSV-Dateien sind unverschlüsselt. Gegen Schadsoftware auf dem laufenden Rechner hilft sie nicht, denn nach der Anmeldung liegt der Schlüssel im Arbeitsspeicher. Eine verschlüsselte Festplatte bleibt deshalb sinnvoll.
 
 ## Datenschutz
 
@@ -83,4 +91,4 @@ uv run pytest -n auto
 uv run ruff check src tests
 ```
 
-Python mit FastAPI und SQLite, Oberfläche mit Preact ohne Build-Schritt. Aufbau und Regeln stehen in [CLAUDE.md](CLAUDE.md).
+Python mit FastAPI und SQLite (SQLCipher), Oberfläche mit Preact ohne Build-Schritt. Aufbau und Regeln stehen in [CLAUDE.md](CLAUDE.md).

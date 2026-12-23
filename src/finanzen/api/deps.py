@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Query, Request
+from sqlcipher3 import dbapi2 as sqlite3
 
-from .. import db
 from ..config import Config
+from ..vault import Vault
 
 
 def get_config(request: Request) -> Config:
@@ -17,14 +17,19 @@ def get_config(request: Request) -> Config:
 
 
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
-    with db.session(request.app.state.config.db_path) as conn:
+    with request.app.state.vault.session() as conn:
         yield conn
+
+
+def get_vault(request: Request) -> Vault:
+    return request.app.state.vault
 
 
 # scope="function": Commit passiert vor dem Senden der Antwort. Sonst könnte die Oberfläche
 # direkt danach neu laden und noch den alten Stand sehen.
 Db = Annotated[sqlite3.Connection, Depends(get_db, scope="function")]
 Cfg = Annotated[Config, Depends(get_config)]
+OpenVault = Annotated[Vault, Depends(get_vault)]
 
 
 def account_filter(accounts: Annotated[str, Query(description="Konto-IDs, durch Komma getrennt")] = "") -> list[int] | None:

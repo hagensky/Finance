@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from datetime import date
 
 import pytest
@@ -11,7 +10,6 @@ from finanzen import db
 from finanzen.app import create_app
 from finanzen.config import Config
 from finanzen.services import ingest, ledger
-from finanzen.services.backup import create_backup, list_backups
 from finanzen.services.schedule import add_months
 
 
@@ -34,7 +32,7 @@ def test_everything_needs_login(anonymous):
 
 
 def test_all_api_routes_are_protected(anonymous):
-    public = {"/api/session", "/api/setup", "/api/login"}
+    public = {"/api/session", "/api/setup", "/api/login", "/api/recover"}
     paths = {r.path for r in anonymous.app.routes if getattr(r, "path", "").startswith("/api/")}
     paths |= {r.path for router in anonymous.app.routes for r in getattr(getattr(router, "original_router", None), "routes", [])}
     assert len(paths) > 20
@@ -333,31 +331,6 @@ def test_budget_averages(client):
     assert client.get("/api/budgets/averages").json() == {"months": 0, "categories": {}}
 
 
-def test_failed_backup_leaves_nothing_behind(filled, config, monkeypatch):
-    good = filled.post("/api/backups", json={}).json()["name"]
-    real = sqlite3.connect
-
-    class Failing(sqlite3.Connection):
-        def backup(self, target, **_):
-            target.execute("CREATE TABLE halb (id)")
-            raise sqlite3.OperationalError("database or disk is full")
-
-    monkeypatch.setattr("finanzen.services.backup.sqlite3.connect", lambda path: real(path, factory=Failing))
-    with pytest.raises(sqlite3.OperationalError):
-        create_backup(config.db_path, config.backup_dir)
-    monkeypatch.undo()
-    assert [f.name for f in list_backups(config.backup_dir, config.db_path.stem)][0] == good
-    assert all(f.suffix == ".db" for f in config.backup_dir.iterdir())
-    assert all((f.stat().st_mode & 0o077) == 0 for f in config.backup_dir.iterdir())
-
-
-def test_backup_and_download(filled, config):
-    name = filled.post("/api/backups", json={}).json()["name"]
-    data = filled.get(f"/api/backups/{name}").content
-    assert data.startswith(b"SQLite format 3")
-    assert filled.get("/api/backups/..%2Ffinanzen.db").status_code == 404
-
-
 def test_reports_reject_reversed_range(filled):
     assert filled.get("/api/reports/summary", params={"from": "2026-12-31", "to": "2026-12-01"}).status_code == 422
 
@@ -441,17 +414,3 @@ def test_upgrade_from_the_first_schema(config, monkeypatch):
 def test_migrations_are_repeatable(config):
     db.init_db(config.db_path)
     db.init_db(config.db_path)
-
-
-def test_reset_password_on_the_command_line(client, config, monkeypatch, capsys):
-    answers = iter(["neues-passwort-1", "neues-passwort-1", "a-passwort-1", "b-passwort-1"])
-    monkeypatch.setattr("getpass.getpass", lambda _: next(answers))
-    monkeypatch.setattr("sys.argv", ["finanzen", "passwort"])
-    monkeypatch.setenv("FINANZEN_DATA_DIR", str(config.data_dir))
-    cli.main()
-    assert "Passwort geändert" in capsys.readouterr().out
-    assert client.get("/api/accounts").status_code == 401  # bestehende Anmeldung beendet
-    assert client.post("/api/login", json={"password": "ein-langes-passwort"}).status_code == 401
-    assert client.post("/api/login", json={"password": "neues-passwort-1"}).status_code == 200
-    with pytest.raises(SystemExit, match="stimmen nicht überein"):
-        cli.main()

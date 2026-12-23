@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import { Icon, Notice, Overlays, Spinner, Store, toast } from "./components.js";
 import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary, useState } from "./util.js";
-import { Login } from "./pages/login.js";
+import { Login, RenewRecoveryKey, ShowRecoveryKey } from "./pages/login.js";
 import { Dashboard } from "./pages/dashboard.js";
 import { Transactions } from "./pages/transactions.js";
 import { Reports } from "./pages/reports.js";
@@ -45,7 +45,7 @@ function Page({ component: Component, params }) {
   return html`<${Component} params=${params} />`;
 }
 
-function Shell({ session, onLogout }) {
+function Shell({ session, onLogout, onRecoveryKey }) {
   const [route, setRoute] = useState(readRoute);
   const [shared, setShared] = useState(null);
   const reload = useCallback(async () => {
@@ -64,7 +64,7 @@ function Shell({ session, onLogout }) {
     scrollTo(0, 0);
   }, [current[0]]);
 
-  return html`<${Store.Provider} value=${{ accounts: [], categories: [], ...shared, reload, session }}>
+  return html`<${Store.Provider} value=${{ accounts: [], categories: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey }}>
     <div class="shell">
       <nav class="sidebar" aria-label="Hauptmenü">
         <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
@@ -85,6 +85,7 @@ function Shell({ session, onLogout }) {
 function App() {
   const [session, setSession] = useState(null);
   const [error, setError] = useState(null);
+  const [recoveryKey, setRecoveryKey] = useState(null); // steht nur hier, bis er notiert ist
   const check = useCallback(() => api("/session").then((s) => { setSession(s); setError(null); }, (e) => setError(e.message)), []);
   useEffect(() => {
     check();
@@ -95,9 +96,11 @@ function App() {
     return html`<div class="login"><div class="card"><${Notice} kind="error">${error}<//><button onClick=${check}>Erneut versuchen</button></div></div>`;
   }
   if (!session) return html`<${Spinner} />`;
-  if (!session.authenticated) return html`<${Login} setup=${session.setup_required} onDone=${check} />`;
+  if (!session.authenticated) return html`<${Login} session=${session} onDone=${(key) => { setRecoveryKey(key); return check(); }} />`;
+  if (recoveryKey) return html`<${ShowRecoveryKey} value=${recoveryKey} onDone=${() => { setRecoveryKey(null); return check(); }} />`;
+  if (session.recovery_pending) return html`<${RenewRecoveryKey} onKey=${setRecoveryKey} />`;
   const logout = () => api("/logout", { method: "POST" }).then(check);
-  return html`<${Shell} session=${session} onLogout=${logout} />`;
+  return html`<${Shell} session=${session} onLogout=${logout} onRecoveryKey=${setRecoveryKey} />`;
 }
 
 render(html`<${App} />`, document.getElementById("app"));

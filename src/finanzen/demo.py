@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import random
-import sqlite3
 import time
 from datetime import date, timedelta
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from . import db
 from .banking.base import Challenge, FetchedAccount, FetchResult, Interaction

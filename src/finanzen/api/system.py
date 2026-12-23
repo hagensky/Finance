@@ -8,7 +8,7 @@ from pydantic import BaseModel, StringConstraints
 
 from .. import db
 from ..services import backup
-from .deps import Cfg, Db
+from .deps import Cfg, Db, OpenVault
 
 router = APIRouter(prefix="/api", tags=["Einstellungen"])
 
@@ -36,12 +36,13 @@ def write_settings(body: SettingsIn, conn: Db) -> dict:
 
 @router.get("/backups")
 def list_backups(config: Cfg) -> list[dict]:
-    return [{"name": p.name, "size": p.stat().st_size} for p in backup.list_backups(config.backup_dir, config.db_path.stem)]
+    return [{"name": p.name, "size": p.stat().st_size, "encrypted": p.suffix == backup.SUFFIX}
+            for p in backup.list_backups(config.backup_dir, config.db_path.stem)]
 
 
 @router.post("/backups", status_code=201)
-def create_backup(config: Cfg) -> dict:
-    return {"name": backup.create_backup(config.db_path, config.backup_dir).name}
+def create_backup(vault: OpenVault) -> dict:
+    return {"name": backup.create_backup(vault).name}
 
 
 @router.get("/backups/{name}")

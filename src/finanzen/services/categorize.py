@@ -6,9 +6,10 @@ Von Hand gesetzte Kategorien werden nie überschrieben.
 from __future__ import annotations
 
 import re
-import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from ..seed import INCOME_ONLY, KEYWORDS, PURPOSE_FIRST
 from ..textnorm import normalize, normalize_iban

@@ -195,6 +195,7 @@ th button.sort { border: 0; background: none; min-height: 0; padding: 0; font-si
 .chip.none { background: none; border-style: dashed; border-color: var(--border-strong); color: var(--text-secondary); }
 .tag { display: inline-block; font-size: 12px; color: var(--text-secondary); border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 6px; line-height: 18px; white-space: nowrap; }
 .tag.strong { color: var(--text); font-weight: 500; }
+.tag.warning { color: var(--text); border-color: var(--warning); }
 .selection-bar { position: sticky; top: 10px; z-index: 10; display: flex; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12); }
 .matrix td, .matrix th { padding: 4px 8px; font-size: 13px; vertical-align: middle; }
 .matrix .expander { height: 22px; }
@@ -292,6 +293,10 @@ dialog footer .left { margin-right: auto; }
 /* --- Einzelne Seiten ------------------------------------------------------------------------------ */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
 .login .card { width: min(400px, 100%); padding: 28px; display: grid; gap: 16px; }
+.login .card.wide { width: min(560px, 100%); }
+.login .quiet { justify-self: center; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.recovery-key { font-size: 18px; line-height: 1.8; text-align: center; letter-spacing: 0.02em; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; user-select: all; }
 .dropzone { border: 1.5px dashed var(--border-strong); border-radius: 11px; padding: 34px 20px; text-align: center; display: grid; gap: 8px; justify-items: center; background: var(--surface); }
 .dropzone.over { border-color: var(--series-1); background: var(--accent-soft); }
 .steps { display: grid; gap: 10px; padding-left: 22px; }
@@ -316,4 +321,4 @@ dialog footer .left { margin-right: auto; }
   .grid > * { grid-column: 1 / -1; } .form-grid, .scenario { grid-template-columns: 1fr; }
   .tx-table .col-account { display: none; }
 }
-@media print { .sidebar, .page-actions, .filters, .toasts, .card-actions { display: none; } .shell { display: block; } .card, .stat { break-inside: avoid; } }
+@media print { .sidebar, .page-actions, .filters, .toasts, .card-actions, .login button, .login .check { display: none; } .shell { display: block; } .card, .stat { break-inside: avoid; } }

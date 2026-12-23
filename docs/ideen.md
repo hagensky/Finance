@@ -6,7 +6,6 @@ Nach Nutzen sortiert, mit grober Einschätzung des Aufwands. Nichts davon ist sc
 
 | Idee | Nutzen | Aufwand |
 |---|---|---|
-| **Verschlüsselte Datenbank und Sicherungen** | Schutz, falls Rechner oder Server in fremde Hände geraten. Vor dem Serverbetrieb empfohlen. | mittel |
 | **Sparziele** | Ziel und Datum festlegen, der Forecast zeigt, ob es aufgeht und was monatlich fehlt | klein |
 | **Jahresposten im Forecast** | Urlaub, Weihnachten und andere saisonale Ausgaben aus dem Vorjahr übernehmen. Lohnt sich, sobald mehr als ein Jahr an Daten da ist. | mittel |
 | **PayPal und Amazon aufschlüsseln** | Statt „PayPal“ steht der eigentliche Händler am Umsatz. Quelle sind die Exportdateien der Anbieter. | mittel |

@@ -3,6 +3,9 @@
 *.db-wal
 *.db-shm
 *.sqlite*
+*.sicherung
+*.schluessel
+Finanzen-Wiederherstellungsschluessel*
 *.csv
 *.CSV
 *.mta

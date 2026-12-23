@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import now_iso
 from ..importers.base import ParsedStatement, RawTransaction

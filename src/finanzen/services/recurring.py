@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import median
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import now_iso, rows
 from ..textnorm import normalize

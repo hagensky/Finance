@@ -9,10 +9,11 @@ im Anker und kommt erst mit einem späteren Import dazu (`intraday`).
 
 from __future__ import annotations
 
-import sqlite3
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import now_iso
 

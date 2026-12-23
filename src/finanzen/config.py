@@ -47,6 +47,10 @@ class Config:
         return self.data_dir / ("demo.db" if self.demo else "finanzen.db")
 
     @property
+    def key_path(self) -> Path:
+        return self.db_path.with_suffix(".schluessel")
+
+    @property
     def backup_dir(self) -> Path:
         return self.data_dir / "backups"
 

@@ -1,50 +1,19 @@
-"""Ein Benutzer, ein Passwort, Sitzungen per Cookie."""
+"""Sitzungen per Cookie und Bremse gegen Ausprobieren. Das Passwort selbst prüft `vault.py`."""
 
 from __future__ import annotations
 
 import hashlib
-import hmac
 import secrets
-import sqlite3
 import threading
 import time
 from datetime import UTC, datetime, timedelta
 
-from .db import get_setting, now_iso, set_setting
+from sqlcipher3 import dbapi2 as sqlite3
+
+from .db import now_iso
 
 COOKIE = "finanzen_session"
 SESSION_DAYS = 14
-MIN_PASSWORD_LENGTH = 10
-
-_SCRYPT = {"n": 2**15, "r": 8, "p": 1, "maxmem": 64 * 1024 * 1024}
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, **_SCRYPT)
-    return f"scrypt${salt.hex()}${digest.hex()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        scheme, salt, digest = stored.split("$")
-    except ValueError:
-        return False
-    if scheme != "scrypt":
-        return False
-    candidate = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), **_SCRYPT)
-    return hmac.compare_digest(candidate.hex(), digest)
-
-
-def has_password(conn: sqlite3.Connection) -> bool:
-    return bool(get_setting(conn, "password_hash"))
-
-
-def set_password(conn: sqlite3.Connection, password: str) -> None:
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(f"Das Passwort muss mindestens {MIN_PASSWORD_LENGTH} Zeichen lang sein.")
-    set_setting(conn, "password_hash", hash_password(password))
-    conn.execute("DELETE FROM login_sessions")
 
 
 def _token_hash(token: str) -> str:

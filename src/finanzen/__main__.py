@@ -10,21 +10,27 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from . import __version__, auth, db
+from . import __version__
 from .config import Config, is_loopback
-from .services.backup import create_backup
+from .keyfile import PASSWORD, RECOVERY, WrongSecret
+from .services.backup import create_backup, list_backups
+from .services.restore import restore
+from .vault import Vault, VaultError
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="finanzen", description="Private Finanzverwaltung")
-    parser.add_argument("command", nargs="?", default="start", choices=["start", "passwort", "sicherung"],
-                        help="start (Standard), passwort (neu setzen), sicherung (Datenbank kopieren)")
+    parser.add_argument("command", nargs="?", default="start", choices=["start", "passwort", "sicherung", "wiederherstellen"],
+                        help="start (Standard), passwort (neu setzen), sicherung (anlegen), wiederherstellen (Sicherung einspielen)")
+    parser.add_argument("datei", nargs="?", type=Path, help="nur für wiederherstellen, ohne Angabe erscheint eine Auswahl")
     parser.add_argument("--demo", action="store_true", help="mit erfundenen Daten und simulierter Bank starten")
     parser.add_argument("--host", help="Adresse, Standard 127.0.0.1 (nur dieser Rechner)")
     parser.add_argument("--port", type=int, help="Port, Standard 8765")
     parser.add_argument("--kein-browser", action="store_true", help="Browser nicht automatisch öffnen")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
+    if args.datei and args.command != "wiederherstellen":
+        parser.error("Eine Datei gehört nur zu „wiederherstellen“.")
     if args.demo:
         if args.command != "start":
             parser.error("--demo gilt nur für den Start.")
@@ -33,28 +39,78 @@ def main() -> None:
             _start(Config.from_env(host=args.host, port=args.port, demo=True, data_dir=Path(folder)), not args.kein_browser)
         return
     config = Config.from_env(host=args.host, port=args.port)
-
-    if args.command == "passwort":
-        _reset_password(config)
-    elif args.command == "sicherung":
-        if not config.db_path.exists():
-            raise SystemExit("Es gibt noch keine Datenbank.")
-        print(f"Gesichert: {create_backup(config.db_path, config.backup_dir)}")
-    else:
+    if args.command == "start":
         _start(config, open_browser=not args.kein_browser)
-
-
-def _reset_password(config: Config) -> None:
-    db.init_db(config.db_path)
-    first = getpass.getpass("Neues Passwort: ")
-    if first != getpass.getpass("Wiederholen: "):
-        raise SystemExit("Die Eingaben stimmen nicht überein.")
+        return
     try:
-        with db.session(config.db_path) as conn:
-            auth.set_password(conn, first)
-    except ValueError as exc:
+        if args.command == "passwort":
+            _set_password(Vault(config))
+        elif args.command == "sicherung":
+            _backup(Vault(config))
+        else:
+            _restore(config, args.datei)
+    except WrongSecret:
+        raise SystemExit("Das Passwort oder der Wiederherstellungsschlüssel ist falsch.") from None
+    except (VaultError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
-    print("Passwort geändert. Alle bestehenden Anmeldungen wurden beendet.")
+
+
+def _set_password(vault: Vault) -> None:
+    """Erstes Passwort setzen oder ein vorhandenes ändern, auch mit dem Wiederherstellungsschlüssel."""
+    first_time = not vault.exists or vault.is_plain
+    secret = "" if first_time else getpass.getpass("Bisheriges Passwort oder Wiederherstellungsschlüssel: ")
+    if not first_time:
+        vault.unlock_with_any(secret)  # vor der Eingabe des neuen Passworts prüfen
+    new = getpass.getpass("Neues Passwort: ")
+    if new != getpass.getpass("Wiederholen: "):
+        raise SystemExit("Die Eingaben stimmen nicht überein.")
+    if first_time:
+        _show_recovery_key(vault, vault.create(new))
+        print("Passwort gesetzt.")
+    else:
+        vault.set_password(secret, new, PASSWORD, RECOVERY)
+        print("Passwort geändert. Alle bestehenden Anmeldungen wurden beendet.")
+
+
+def _backup(vault: Vault) -> None:
+    if not vault.exists:
+        raise SystemExit("Es gibt noch keine Datenbank.")
+    _show_recovery_key(vault, vault.unlock_with_any(getpass.getpass("Passwort: ")))
+    print(f"Gesichert: {create_backup(vault)}")
+
+
+def _restore(config: Config, source: Path | None) -> None:
+    if source is None:
+        source = _choose_backup(config)
+    if not source.is_file():
+        raise SystemExit(f"Die Datei {source} gibt es nicht.")
+    print("Bitte vorher die Anwendung beenden. Der bisherige Stand wird unter „backups“ aufgehoben.")
+    result = restore(config, source, getpass.getpass("Passwort dieser Sicherung oder Wiederherstellungsschlüssel: "))
+    _show_recovery_key(result.vault, result.recovery_key)
+    print("Wiederhergestellt. Es gilt wieder das Passwort vom Zeitpunkt der Sicherung.")
+    if result.previous:
+        print(f"Der bisherige Stand liegt in {result.previous}")
+
+
+def _choose_backup(config: Config) -> Path:
+    backups = list_backups(config.backup_dir, config.db_path.stem)
+    if not backups:
+        raise SystemExit(f"Unter {config.backup_dir} liegt keine Sicherung.")
+    for number, path in enumerate(backups, start=1):
+        print(f"{number:3}  {path.name}")
+    answer = input("Nummer der Sicherung: ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(backups):
+        raise SystemExit("Abgebrochen.")
+    return backups[int(answer) - 1]
+
+
+def _show_recovery_key(vault: Vault, recovery_key: str | None) -> None:
+    if not recovery_key:
+        return
+    print("\n  Die Datenbank ist jetzt verschlüsselt. Dein Wiederherstellungsschlüssel, er wird nur dieses eine Mal angezeigt:\n")
+    print(f"      {recovery_key}\n")
+    print("  Schreib ihn auf und bewahre ihn getrennt vom Rechner auf. Ohne Passwort und ohne diesen Schlüssel sind die Daten verloren.\n")
+    vault.confirm_recovery_key()
 
 
 def _start(config: Config, open_browser: bool) -> None:

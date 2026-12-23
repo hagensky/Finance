@@ -9,10 +9,10 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
-from pathlib import Path
 
 from .. import db
 from ..services import ingest, recurring
+from ..vault import Vault
 from .base import BankConnector, BankError, Challenge, Choice, FetchedAccount, FetchResult, SyncCancelled
 
 log = logging.getLogger(__name__)
@@ -108,8 +108,8 @@ class SyncSession:
 
 
 class SyncManager:
-    def __init__(self, db_path: Path) -> None:
-        self._db_path = db_path
+    def __init__(self, vault: Vault) -> None:
+        self._vault = vault
         self._lock = threading.Lock()
         self._sessions: dict[str, SyncSession] = {}
         self._pins: dict[int, str] = {}  # nur im Arbeitsspeicher, nur auf Wunsch
@@ -148,7 +148,7 @@ class SyncManager:
             result = connector.fetch(session, since)
             if before_store:
                 before_store()
-            with db.session(self._db_path) as conn:
+            with self._vault.session() as conn:
                 summary = store_result(conn, connection_id, result)
             if pin:
                 self._pins[connection_id] = pin
@@ -163,7 +163,7 @@ class SyncManager:
         except Exception as exc:  # noqa: BLE001 – die Oberfläche braucht in jedem Fall ein Ende
             status, message = "error", f"Die abgerufenen Umsätze konnten nicht gespeichert werden ({type(exc).__name__})."
         try:
-            with db.session(self._db_path) as conn:
+            with self._vault.session() as conn:
                 _store_outcome(conn, connection_id, status, message, connector.diagnostics)
                 if complete:
                     _mark_complete(conn, connection_id, since, started)

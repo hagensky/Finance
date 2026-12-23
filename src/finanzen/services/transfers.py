@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections import defaultdict
 from datetime import date
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from ..textnorm import normalize
 from .categorize import recategorize

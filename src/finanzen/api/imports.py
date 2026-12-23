@@ -11,7 +11,7 @@ from ..importers.base import decode
 from ..services import ingest, recurring
 from ..services.backup import create_backup
 from ..textnorm import clean
-from .deps import Cfg, Db, require
+from .deps import Db, OpenVault, require
 
 router = APIRouter(prefix="/api/imports", tags=["Import"])
 MAX_BYTES = 20 * 1024 * 1024
@@ -97,7 +97,7 @@ def preview(conn: Db, file: Annotated[UploadFile, File()], account_id: Annotated
 
 
 @router.post("/commit")
-def commit(conn: Db, config: Cfg, file: Annotated[UploadFile, File()], account_id: Annotated[int | None, Form()] = None,
+def commit(conn: Db, vault: OpenVault, file: Annotated[UploadFile, File()], account_id: Annotated[int | None, Form()] = None,
            account_name: Annotated[str, Form()] = "", mapping: Annotated[str, Form()] = "",
            skip: Annotated[str, Form()] = "[]", force_new: Annotated[str, Form()] = "[]") -> dict:
     data = _read(file)
@@ -111,7 +111,7 @@ def commit(conn: Db, config: Cfg, file: Annotated[UploadFile, File()], account_i
         skipped, forced = {int(i) for i in json.loads(skip)}, {int(i) for i in json.loads(force_new)}
     except (TypeError, ValueError) as exc:
         raise HTTPException(422, "Ungültige Auswahl.") from exc
-    create_backup(config.db_path, config.backup_dir, "vor-import")
+    create_backup(vault, "vor-import")
     account_name = clean(account_name)
     if account_id is None and not account_name:
         # Ohne ausdrücklichen Wunsch nach einem neuen Konto nie ein bekanntes Konto doppelt anlegen.
@@ -137,9 +137,9 @@ def commit(conn: Db, config: Cfg, file: Annotated[UploadFile, File()], account_i
 
 
 @router.delete("/{import_id}")
-def undo(import_id: int, conn: Db, config: Cfg) -> dict:
+def undo(import_id: int, conn: Db, vault: OpenVault) -> dict:
     require(conn, "imports", import_id, "Import")
-    create_backup(config.db_path, config.backup_dir, "vor-ruecknahme")
+    create_backup(vault, "vor-ruecknahme")
     result = ingest.undo_import(conn, import_id)
     recurring.refresh(conn)
     return {"deleted": result.deleted, "restored": result.restored}

@@ -8,7 +8,6 @@ import pytest
 from conftest import make_account, statement, tx
 from fints.models import SEPAAccount
 
-from finanzen import db
 from finanzen.banking.base import BankError, ConnectionSettings, FetchedAccount, FetchResult
 from finanzen.banking.fints_connector import FinTSConnector
 from finanzen.banking.sync import store_result
@@ -135,16 +134,16 @@ def _wait(client, session_id, statuses):
     raise AssertionError(state)
 
 
-def _connect(client, config, bank):
+def _connect(client, bank):
     client.put("/api/settings", json={"fints_product_id": "TESTPRODUKT"})
     connection = client.post("/api/bank/connections", json={"name": "DKB", "login_name": fake_bank.LOGIN}).json()["id"]
-    with db.session(config.db_path) as conn:  # Die API erlaubt nur https-Adressen.
+    with client.app.state.vault.session() as conn:  # Die API erlaubt nur https-Adressen.
         conn.execute("UPDATE bank_connections SET url = ?", (bank.url,))
     return connection
 
 
-def test_sync_through_the_api(client, config, bank):
-    connection = _connect(client, config, bank)
+def test_sync_through_the_api(client, bank):
+    connection = _connect(client, bank)
     client.post("/api/accounts", json={"name": "Mein Giro", "iban": fake_bank.IBAN, "opening_date": "2026-01-01"})
     started = client.post(f"/api/bank/connections/{connection}/sync",
                           json={"pin": fake_bank.PIN, "remember_pin": True, "since": "2026-12-01"})
@@ -170,17 +169,23 @@ def test_sync_through_the_api(client, config, bank):
 
 
 def test_pin_is_never_written_to_disk(client, config, bank):
-    connection = _connect(client, config, bank)
+    connection = _connect(client, bank)
     bank.approve_after = 1
     started = client.post(f"/api/bank/connections/{connection}/sync", json={"pin": fake_bank.PIN, "remember_pin": True}).json()
     _wait(client, started["id"], ("done",))
+    # Die Datei selbst ist verschlüsselt und immer unauffällig, deshalb auch den entschlüsselten Inhalt durchsuchen.
+    with client.app.state.vault.session() as conn:
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        values = [v for t in tables for row in conn.execute(f'SELECT * FROM "{t}"') for v in row if isinstance(v, (str, bytes))]
+    content = b"\n".join(v.encode() if isinstance(v, str) else v for v in values)
+    assert fake_bank.LOGIN.encode() in content and fake_bank.PIN.encode() not in content
     for file in config.data_dir.rglob("*"):
         if file.is_file():
             assert fake_bank.PIN.encode() not in file.read_bytes(), file
 
 
-def test_cancel_sync(client, config, bank):
-    connection = _connect(client, config, bank)
+def test_cancel_sync(client, bank):
+    connection = _connect(client, bank)
     bank.approve_after = 10_000
     started = client.post(f"/api/bank/connections/{connection}/sync", json={"pin": fake_bank.PIN}).json()
     _wait(client, started["id"], ("app",))
@@ -208,8 +213,8 @@ def fetched(ref, *transactions, error=None, unsupported=False, **extra):
 
 
 @pytest.fixture
-def manager(client, config):
-    with db.session(config.db_path) as conn:
+def manager(client):
+    with client.app.state.vault.session() as conn:
         conn.execute("INSERT INTO bank_connections(id, name, bank_code, url, login_name, created_at) "
                      "VALUES (1, 'DKB', '12030000', 'https://bank.example', 'x', '')")
     return client.app.state.sync
@@ -228,11 +233,11 @@ def default_since(client):
     return date.fromisoformat(client.get("/api/bank/connections").json()["connections"][0]["default_since"])
 
 
-def test_failed_account_is_fetched_again_from_where_it_stopped(client, config, manager):
+def test_failed_account_is_fetched_again_from_where_it_stopped(client, manager):
     first = date.today() - timedelta(days=90)
     assert default_since(client) == first
     run(manager, StubConnector(fetched("giro"), fetched("tagesgeld")), first)
-    with db.session(config.db_path) as conn:
+    with client.app.state.vault.session() as conn:
         conn.execute("UPDATE bank_connections SET complete_until = ?", ((date.today() - timedelta(days=40)).isoformat(),))
     expected = date.today() - timedelta(days=50)
 

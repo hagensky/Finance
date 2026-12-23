@@ -21,7 +21,7 @@ export async function api(path, { method, body, form } = {}) {
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && path !== "/login") dispatchEvent(new Event("finanzen:logged-out"));
+    if (response.status === 401 && !["/login", "/recover"].includes(path)) dispatchEvent(new Event("finanzen:logged-out"));
     throw new ApiError(data?.detail || `Es ist ein Fehler aufgetreten (${response.status}).`, response.status);
   }
   return data;

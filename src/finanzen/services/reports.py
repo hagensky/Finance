@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections import defaultdict
 from datetime import date, timedelta
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import rows
 from .ledger import balance_series, load_ledgers

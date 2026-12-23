@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-import sqlite3
+import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlcipher3 import dbapi2 as sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, auth, db, demo, seed
+from . import __version__, auth, db, demo
 from .api import accounts, auth_routes, bank, categories, imports, planning, system, transactions
 from .banking.sync import SyncManager
 from .config import Config
+from .vault import Locked, Vault
 
 STATIC = Path(__file__).parent / "static"
 # Eigene Dateien, sonst nichts: kein CDN, keine Inline-Skripte, keine Einbettung in fremde Seiten.
@@ -27,16 +29,19 @@ CSRF_HEADER = "x-finanzen"
 
 def create_app(config: Config) -> FastAPI:
     config.validate()
-    db.init_db(config.db_path)
-    with db.session(config.db_path) as conn:
-        seed.seed_categories(conn)
-        if config.demo:
+    vault = Vault(config)
+    if config.demo:
+        # Auch die Demo ist verschlüsselt, mit einem Wegwerf-Passwort. Sie beginnt deshalb immer neu.
+        db.remove(config.db_path)
+        vault.create(secrets.token_urlsafe())
+        with vault.session() as conn:
             demo.load(conn)
 
     app = FastAPI(title="Finanzen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.config = config
     app.state.throttle = auth.LoginThrottle()
-    app.state.sync = SyncManager(config.db_path)
+    app.state.vault = vault
+    app.state.sync = SyncManager(vault)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -45,7 +50,7 @@ def create_app(config: Config) -> FastAPI:
             # Fremde Webseiten können diesen Header nicht setzen (CSRF-Schutz zusätzlich zu SameSite=Strict).
             if request.method not in ("GET", "HEAD") and request.headers.get(CSRF_HEADER) != "1":
                 return JSONResponse({"detail": "Anfrage abgelehnt."}, 403)
-            if not config.demo and path not in auth_routes.PUBLIC_PATHS and not _logged_in(request, config):
+            if not config.demo and path not in auth_routes.PUBLIC_PATHS and not auth_routes.logged_in(request):
                 return JSONResponse({"detail": "Bitte anmelden."}, 401)
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = CSP
@@ -66,6 +71,10 @@ def create_app(config: Config) -> FastAPI:
         fields = ", ".join(sorted({str(e["loc"][-1]) for e in exc.errors()}))
         return JSONResponse({"detail": f"Eingabe unvollständig oder ungültig ({fields})."}, 422)
 
+    @app.exception_handler(Locked)
+    async def locked(_: Request, __: Locked) -> JSONResponse:
+        return JSONResponse({"detail": "Bitte anmelden."}, 401)
+
     @app.exception_handler(sqlite3.IntegrityError)
     async def conflict(_: Request, __: sqlite3.IntegrityError) -> JSONResponse:
         return JSONResponse({"detail": "Die Änderung passt nicht zu den vorhandenen Daten."}, 409)
@@ -80,10 +89,3 @@ def create_app(config: Config) -> FastAPI:
     app.mount("/", StaticFiles(directory=STATIC), name="static")
     return app
 
-
-def _logged_in(request: Request, config: Config) -> bool:
-    token = request.cookies.get(auth.COOKIE)
-    if not token:
-        return False
-    with db.session(config.db_path) as conn:
-        return auth.session_valid(conn, token)

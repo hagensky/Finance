@@ -6,11 +6,12 @@ Beträge stehen überall als ganze Cent (INTEGER) in der Datenbank, Datumsangabe
 from __future__ import annotations
 
 import os
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 MIGRATIONS: list[str] = [
     # 1 – Grundschema
@@ -270,23 +271,58 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
-def connect(path: Path) -> sqlite3.Connection:
+class NewerDatabase(Exception):
+    """Die Datenbank stammt aus einer neueren Programmversion."""
+
+
+class CopyError(Exception):
+    """Eine Kopie stimmt nicht mit dem Original überein."""
+
+
+def is_plain(path: Path) -> bool:
+    """Unverschlüsselte SQLite-Datei? Verschlüsselte Dateien beginnen mit Zufallszahlen."""
+    try:
+        with path.open("rb") as file:
+            return file.read(16) == b"SQLite format 3\0"
+    except FileNotFoundError:
+        return False
+
+
+def _raw_key(key: str) -> str:
+    # Rohschlüssel statt Passwort: SQLCipher muss dann nicht bei jeder Verbindung erst einen Schlüssel ableiten.
+    return f"x'{bytes.fromhex(key).hex()}'"
+
+
+def open_file(path: Path, key: str | None = None) -> sqlite3.Connection:
+    """Datei ohne weitere Einstellungen öffnen. Mit Schlüssel (64 Hex-Zeichen) verschlüsselt."""
     # FastAPI führt Abhängigkeit und Endpunkt ggf. in verschiedenen Threads aus; jede
     # Verbindung gehört trotzdem nur zu genau einer Anfrage.
     conn = sqlite3.connect(path, check_same_thread=False, timeout=15)
-    conn.row_factory = sqlite3.Row
-    # SQLite kennt Groß-/Kleinschreibung nur für ASCII; so findet die Suche auch "Bäcker" und "BÄCKER".
-    conn.create_function("fold", 1, lambda text: (text or "").casefold(), deterministic=True)
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
+    if key:
+        conn.execute("PRAGMA cipher_log_level = NONE")  # Fehler kommen als Ausnahme, nicht zusätzlich auf die Konsole
+        conn.execute(f'PRAGMA key = "{_raw_key(key)}"')
+    return conn
+
+
+def connect(path: Path, key: str | None = None) -> sqlite3.Connection:
+    conn = open_file(path, key)
+    try:
+        conn.row_factory = sqlite3.Row
+        # SQLite kennt Groß-/Kleinschreibung nur für ASCII; so findet die Suche auch "Bäcker" und "BÄCKER".
+        conn.create_function("fold", 1, lambda text: (text or "").casefold(), deterministic=True)
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+    except BaseException:
+        conn.close()  # etwa bei falschem Schlüssel
+        raise
     return conn
 
 
 @contextmanager
-def session(path: Path) -> Iterator[sqlite3.Connection]:
+def session(path: Path, key: str | None = None) -> Iterator[sqlite3.Connection]:
     """Verbindung mit Commit bei Erfolg und Rollback bei Fehlern."""
-    conn = connect(path)
+    conn = connect(path, key)
     try:
         yield conn
         conn.commit()
@@ -297,23 +333,71 @@ def session(path: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def init_db(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def prepare_folder(folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":
-        path.parent.chmod(0o700)
-        if not path.exists():
-            path.touch(mode=0o600)
-    conn = connect(path)
+        folder.chmod(0o700)
+
+
+def init_db(path: Path, key: str | None = None) -> None:
+    prepare_folder(path.parent)
+    if os.name == "posix" and not path.exists():
+        path.touch(mode=0o600)
+    conn = connect(path, key)
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > len(MIGRATIONS):
-            raise SystemExit(
-                f"Die Datenbank {path} stammt aus einer neueren Programmversion. Bitte aktualisieren."
-            )
+            raise NewerDatabase("Die Datenbank stammt aus einer neueren Programmversion. Bitte aktualisieren.")
         for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
             conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
     finally:
         conn.close()
+
+
+def remove(path: Path, only_side_files: bool = False) -> None:
+    """Datenbankdatei samt Nebendateien löschen."""
+    for suffix in ("-wal", "-shm", "-journal", *(() if only_side_files else ("",))):
+        path.with_name(f"{path.name}{suffix}").unlink(missing_ok=True)
+
+
+def leave_wal_mode(path: Path, key: str | None = None) -> None:
+    """Alles in die Hauptdatei schreiben, danach gibt es keine WAL-Datei mehr. Scheitert, solange sonst jemand zugreift."""
+    conn = open_file(path, key)
+    try:
+        mode = conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
+    finally:
+        conn.close()
+    if mode != "delete":
+        raise CopyError("Die Datenbank ist noch in Benutzung.")
+
+
+def is_intact(conn: sqlite3.Connection, schema: str = "main") -> bool:
+    return [r[0] for r in conn.execute(f"PRAGMA {schema}.integrity_check")] == ["ok"]
+
+
+def encrypt_copy(source: Path, target: Path, key: str) -> None:
+    """Unverschlüsselte Datenbank verschlüsselt kopieren und die Kopie Zeile für Zeile vergleichen."""
+    if os.name == "posix":
+        target.touch(mode=0o600)
+    conn = open_file(source)
+    try:
+        conn.execute("ATTACH DATABASE ? AS kopie KEY ?", (str(target), _raw_key(key)))
+        conn.execute("SELECT sqlcipher_export('kopie')").fetchall()
+        version = conn.execute("PRAGMA main.user_version").fetchone()[0]
+        conn.execute(f"PRAGMA kopie.user_version = {version}")
+        conn.commit()
+        tables = [r[0] for r in conn.execute("SELECT name FROM main.sqlite_master WHERE type = 'table'")]
+        same = _same_rows(conn, "sqlite_master", "type, name, tbl_name, sql") and all(_same_rows(conn, f'"{t}"', "*") for t in tables)
+        if not same or not is_intact(conn, "kopie"):
+            raise CopyError("Die verschlüsselte Kopie weicht vom Original ab.")
+    finally:
+        conn.close()
+
+
+def _same_rows(conn: sqlite3.Connection, table: str, columns: str) -> bool:
+    old, new = f"SELECT {columns} FROM main.{table}", f"SELECT {columns} FROM kopie.{table}"
+    counts = conn.execute(f"SELECT (SELECT COUNT(*) FROM main.{table}), (SELECT COUNT(*) FROM kopie.{table})").fetchone()
+    return counts[0] == counts[1] and not conn.execute(f"SELECT EXISTS ({old} EXCEPT {new})").fetchone()[0]
 
 
 def rows(cursor: sqlite3.Cursor) -> list[dict]:

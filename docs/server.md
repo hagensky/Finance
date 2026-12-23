@@ -13,7 +13,7 @@ FINANZEN_ALLOWED_HOSTS=finanzen.example.org
 FINANZEN_HTTPS=1
 ```
 
-Zuerst das Passwort setzen, dann starten. So kann niemand der Einrichtung zuvorkommen:
+Zuerst das Passwort setzen, dann starten. So kann niemand der Einrichtung zuvorkommen. Dabei erscheint der Wiederherstellungsschlüssel, notiere ihn:
 
 ```bash
 docker compose build
@@ -32,16 +32,17 @@ finanzen.example.org {
 ## Vorhandene Daten mitnehmen
 
 1. Auf dem eigenen Rechner unter „Einstellungen“ eine Sicherung anlegen und herunterladen.
-2. Als `sicherung.db` auf den Server kopieren und einspielen, solange die Anwendung dort nicht läuft:
+2. Als `umzug.sicherung` auf den Server kopieren und einspielen, solange die Anwendung dort nicht läuft:
 
 ```bash
 docker compose down
-docker compose run --rm -T finanzen \
-  sh -c 'rm -f /daten/finanzen.db-wal /daten/finanzen.db-shm && cat > /daten/finanzen.db' < sicherung.db
+chmod 644 umzug.sicherung   # der Container läuft als eigener Benutzer
+docker compose run --rm -v "$PWD/umzug.sicherung:/umzug.sicherung:ro" finanzen \
+  finanzen wiederherstellen /umzug.sicherung
 docker compose up -d
 ```
 
-Das Passwort der Anwendung kommt aus der Sicherung mit. Danach nur noch auf dem Server arbeiten, denn zwei Datenbanken werden nicht abgeglichen.
+Passwort und Wiederherstellungsschlüssel kommen aus der Sicherung mit. Danach nur noch auf dem Server arbeiten, denn zwei Datenbanken werden nicht abgeglichen.
 
 ## Einstellungen
 
@@ -55,7 +56,10 @@ Das Passwort der Anwendung kommt aus der Sicherung mit. Danach nur noch auf dem 
 
 ## Betrieb
 
-- **Sicherungen** liegen im selben Datenverzeichnis. Kopiere sie regelmäßig verschlüsselt an einen anderen Ort.
+- **Nach jedem Neustart** ist die Datenbank gesperrt, bis du dich anmeldest. Solange die Anwendung danach läuft, liegt der Schlüssel im Arbeitsspeicher des Servers, auch wenn du dich abmeldest. Die Verschlüsselung schützt also Festplatte, Volume und Sicherungen, nicht vor jemandem mit Administratorrechten auf dem laufenden Server.
+- **Sicherungen** liegen verschlüsselt im selben Datenverzeichnis. Kopiere sie regelmäßig an einen anderen Ort.
+- **Älteren Stand einspielen:** `docker compose down`, dann `docker compose run --rm finanzen finanzen wiederherstellen` und wieder `docker compose up -d`.
+- **Passwort vergessen:** über die Anmeldeseite mit dem Wiederherstellungsschlüssel.
 - **Aktualisieren:** `git pull && docker compose up -d --build`. Die Datenbank wird beim Start angepasst.
 - **Nur ein Prozess:** Laufende Bankabrufe leben im Arbeitsspeicher. Nicht mehrere Instanzen mit denselben Daten starten.
 - Nach fünf fehlgeschlagenen Anmeldungen folgt eine Wartezeit.

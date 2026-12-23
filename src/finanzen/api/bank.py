@@ -14,7 +14,7 @@ from ..banking.fints_connector import DKB, FinTSConnector
 from ..banking.sync import SyncManager
 from ..demo import DemoConnector
 from ..services.backup import create_backup
-from .deps import Cfg, Db, require, update_row
+from .deps import Cfg, Db, OpenVault, require, update_row
 
 router = APIRouter(prefix="/api/bank", tags=["Bankverbindung"])
 Trimmed = Annotated[str, StringConstraints(strip_whitespace=True)]
@@ -108,7 +108,7 @@ def delete_connection(connection_id: int, conn: Db, request: Request) -> dict:
 
 
 @router.post("/connections/{connection_id}/sync")
-def start_sync(connection_id: int, body: SyncIn, conn: Db, config: Cfg, request: Request) -> dict:
+def start_sync(connection_id: int, body: SyncIn, conn: Db, config: Cfg, vault: OpenVault, request: Request) -> dict:
     row = require(conn, "bank_connections", connection_id, "Bankverbindung")
     manager: SyncManager = request.app.state.sync
     since = body.since or _default_since(row)
@@ -131,7 +131,7 @@ def start_sync(connection_id: int, body: SyncIn, conn: Db, config: Cfg, request:
                 tan_mechanism=row["tan_mechanism"], tan_medium=row["tan_medium"], client_state=row["client_state"]))
         session = manager.start(
             connection_id, connector, since, pin_to_remember=pin if body.remember_pin else None,
-            before_store=lambda: create_backup(config.db_path, config.backup_dir, "vor-abruf"))
+            before_store=lambda: create_backup(vault, "vor-abruf"))
     except BankError as exc:
         raise HTTPException(422, str(exc)) from exc
     return session.snapshot()

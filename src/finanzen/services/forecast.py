@@ -8,11 +8,12 @@ Der Forecast besteht aus drei Teilen:
 
 from __future__ import annotations
 
-import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import mean, median, pstdev
+
+from sqlcipher3 import dbapi2 as sqlite3
 
 from . import recurring
 from .ledger import load_ledgers
