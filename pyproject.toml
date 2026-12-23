@@ -1,6 +1,6 @@
 [project]
 name = "finanzen"
-version = "0.3.0"
+version = "0.4.0"
 description = "Private Finanzverwaltung: Umsätze zusammenführen, auswerten, vorausplanen – lokal auf dem eigenen Rechner."
 readme = "README.md"
 requires-python = ">=3.11"
