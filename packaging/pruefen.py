@@ -125,19 +125,22 @@ class Check:
         """Meldungen wegklicken, bis `finished` zutrifft und keine mehr kommt. Liefert ihre Texte."""
         from pywinauto import Desktop
 
-        texts, quiet_since, deadline = [], time.monotonic(), time.monotonic() + 90
+        def open_dialogs():
+            for window in Desktop(backend="win32").windows(class_name="#32770", visible_only=True):
+                yield window, f"{window.window_text()} | {' '.join(c.window_text() for c in window.children())}"
+
+        texts, quiet_since, deadline = [], time.monotonic(), time.monotonic() + 60
         while time.monotonic() - quiet_since < 4 or not finished():
             if time.monotonic() > deadline:
-                raise SystemExit(f"FEHLER: Meldungen nehmen kein Ende: {texts}")
-            for window in Desktop(backend="win32").windows(class_name="#32770", visible_only=True):
-                for button in window.children(class_name="Button"):
-                    if button.window_text().strip("&") in answers and "Finanzen" in window.window_text():
-                        self.picture("meldung")
-                        texts.append(" ".join(c.window_text() for c in window.children()))
-                        print(f"    Meldung: {window.window_text()} | {texts[-1]}", flush=True)
-                        button.click()
-                        quiet_since = time.monotonic()
-                        break
+                raise SystemExit(f"FEHLER: Meldungen nehmen kein Ende: {[text for _, text in open_dialogs()]}")
+            for window, text in open_dialogs():
+                button = next((b for b in window.children(class_name="Button") if b.window_text().strip("&") in answers), None)
+                if button and "Finanz" in text:
+                    self.picture("meldung")
+                    texts.append(text)
+                    print(f"    Meldung: {text}", flush=True)
+                    button.click()
+                    quiet_since = time.monotonic()
             time.sleep(0.3)
         return " ".join(texts)
 
