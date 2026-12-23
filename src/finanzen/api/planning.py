@@ -223,6 +223,8 @@ def get_forecast(
     months: Annotated[int, Query(ge=1, le=36)] = 6,
     variable: Annotated[int, Query(ge=-100, le=200, description="Variable Ausgaben um x % ändern")] = 0,
     extra: Annotated[int, Query(description="Zusätzlicher Betrag je Monat in Cent")] = 0,
+    growth: Annotated[int, Query(ge=-500, le=500, description="Wertentwicklung der Depots in Promille im Jahr")] = 0,
+    wealth: Annotated[bool, Query(description="Ganzes Vermögen statt der Alltagskonten")] = False,
 ) -> dict:
     return forecast_service.forecast(
-        conn, months, accounts, forecast_service.Scenario(variable_percent=variable, monthly_extra_cents=extra))
+        conn, months, accounts, forecast_service.Scenario(variable, extra, growth), wealth=wealth)

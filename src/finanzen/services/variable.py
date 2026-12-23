@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import date, timedelta
 
 from sqlcipher3 import dbapi2 as sqlite3
 
-from .schedule import add_months, month_start
+from .schedule import INTERVALS, add_months, month_start
+
+ALL_CONTRACTS = (*INTERVALS, "once")
 
 
 def forecast_accounts(conn: sqlite3.Connection) -> list[int]:
@@ -27,8 +29,12 @@ def full_months(conn: sqlite3.Connection, account_ids: list[int], today: date, c
     return [m for m in months if m >= earliest]
 
 
-def entries(conn: sqlite3.Connection, account_ids: list[int], start: date, end: date) -> Iterator[sqlite3.Row]:
-    """Zeilen mit booking_date, amount_cents, category_id und kind ab `start` und vor `end`."""
+def entries(conn: sqlite3.Connection, account_ids: list[int], start: date, end: date,
+            contracts: Collection[str] = ()) -> Iterator[sqlite3.Row]:
+    """Zeilen mit booking_date, amount_cents, category_id, slug und kind ab `start` und vor `end`.
+
+    `contracts`: Verträge mit diesen Abständen ausnahmsweise mitzählen.
+    """
     marks = ",".join("?" * len(account_ids))
     liquid = set(account_ids)
     has_card = conn.execute(f"SELECT 1 FROM accounts WHERE type = 'credit_card' AND id IN ({marks})", account_ids).fetchone()
@@ -42,8 +48,9 @@ def entries(conn: sqlite3.Connection, account_ids: list[int], start: date, end: 
              WHERE e.account_id IN ({marks}) AND e.excluded = 0
                AND e.booking_date >= ? AND e.booking_date < ?
                AND (e.recurring_id IS NULL OR e.recurring_id IN
-                    (SELECT id FROM recurring WHERE status = 'ended' AND ended_on IS NULL))""",
-        (*account_ids, start.isoformat(), end.isoformat()),
+                    (SELECT id FROM recurring WHERE (status = 'ended' AND ended_on IS NULL)
+                                                 OR interval IN ({','.join('?' * len(contracts))})))""",
+        (*account_ids, start.isoformat(), end.isoformat(), *contracts),
     ):
         if row["kind"] == "transfer" and row["peer_account_id"] in liquid:
             continue

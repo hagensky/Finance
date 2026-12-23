@@ -100,6 +100,9 @@ def _analyse(group: list[sqlite3.Row], from_split: bool = False) -> dict | None:
         return None
     fixed = _is_fixed(amounts)
     recent = amounts[-1] if fixed else round(median(amounts[-6:]))
+    if fixed and len(amounts) > 2 and amounts[-1] > amounts[-2] * 1.1 > 0:
+        # Einmal deutlich mehr Geld ist eher eine Sonderzahlung. Eine Gehaltserhöhung bestätigt erst die nächste Zahlung.
+        recent = amounts[-2]
     last = days[-1]
     if interval in ("weekly", "biweekly"):
         anchor = last

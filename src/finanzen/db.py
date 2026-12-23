@@ -433,6 +433,23 @@ MIGRATIONS: list[str] = [
         UNIQUE (transaction_id, digest)
     );
     """,
+    # 6 – Saisonal sind auch Einnahmen wie Weihnachtsgeld
+    """
+    CREATE TABLE seasonal_new (
+        id           INTEGER PRIMARY KEY,
+        category_id  INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+        month        INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents <> 0),  -- zusätzlich zum Üblichen, Ausgaben negativ
+        based_on     TEXT NOT NULL,  -- Monat, aus dem der Vorschlag stammt (JJJJ-MM)
+        status       TEXT NOT NULL CHECK (status IN ('accepted','rejected')),
+        created_at   TEXT NOT NULL,
+        UNIQUE (category_id, month)
+    );
+    INSERT INTO seasonal_new(id, category_id, month, amount_cents, based_on, status, created_at)
+        SELECT id, category_id, month, amount_cents, based_on, status, created_at FROM seasonal_items;
+    DROP TABLE seasonal_items;
+    ALTER TABLE seasonal_new RENAME TO seasonal_items;
+    """,
 ]
 
 

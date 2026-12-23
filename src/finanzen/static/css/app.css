@@ -286,7 +286,9 @@ tr.selected td { background: var(--accent-soft); }
 .order-choices { max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 2px 10px; }
 .unclear > li { padding: 12px 0; }
 .candidate { border: 1px solid var(--border); border-radius: 8px; padding: 5px 6px 5px 12px; flex-wrap: nowrap; }
+.lead { font-size: 15px; line-height: 1.5; max-width: 900px; }
 .simple-list time { color: var(--text-secondary); width: 82px; flex: none; font-variant-numeric: tabular-nums; }
+.simple-list time.month { width: 116px; }
 
 .receipts { gap: 6px; border-radius: 8px; }
 .receipts.over { outline: 2px dashed var(--series-1); outline-offset: 6px; background: var(--accent-soft); }
@@ -334,7 +336,7 @@ dialog footer .left { margin-right: auto; }
 .spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--track); border-top-color: var(--series-1); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } * { transition: none !important; } }
-.scenario { display: grid; grid-template-columns: 1.3fr 1fr auto; gap: 24px; align-items: start; }
+.scenario { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 24px; align-items: start; }
 .scenario input[type="range"] { margin: 9px 0; }
 .what-if { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 

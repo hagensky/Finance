@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from ..db import now_iso
 from ..services import goals, seasonal
 from .deps import Db, require, update_row
 
-router = APIRouter(prefix="/api", tags=["Sparziele und saisonale Ausgaben"])
+router = APIRouter(prefix="/api", tags=["Sparziele und Saisonales"])
 
 
 class GoalIn(BaseModel):
@@ -69,25 +69,36 @@ def delete_goal(goal_id: int, conn: Db) -> dict:
     return {"ok": True}
 
 
-# --- Saisonale Ausgaben -----------------------------------------------------------------------------
+# --- Saisonales -------------------------------------------------------------------------------------
+
+
+def _not_zero(amount: int) -> int:
+    if not amount:
+        raise ValueError("Bitte einen Betrag angeben.")
+    return amount
+
+
+SeasonalAmount = Annotated[int, Field(ge=-(10**13), le=10**13), AfterValidator(_not_zero)]  # Ausgaben negativ
 
 
 class SeasonalIn(BaseModel):
     category_id: int
     month: int = Field(ge=1, le=12)
-    amount_cents: int = Field(lt=0, ge=-(10**13))
+    amount_cents: SeasonalAmount
     based_on: str = Field(pattern=r"^\d{4}-\d{2}$")
     status: Literal["accepted", "rejected"]
 
 
 class SeasonalPatch(BaseModel):
-    amount_cents: int = Field(lt=0, ge=-(10**13))
+    amount_cents: SeasonalAmount
 
 
 @router.get("/seasonal")
 def list_seasonal(conn: Db) -> dict:
     rejected = conn.execute("SELECT COUNT(*) FROM seasonal_items WHERE status = 'rejected'").fetchone()[0]
-    return {"accepted": seasonal.accepted(conn), "suggestions": seasonal.suggestions(conn, date.today()), "rejected_count": rejected}
+    suggestions = seasonal.suggestions(conn, date.today())
+    return {"accepted": seasonal.accepted(conn), "automatic": suggestions.pop("automatic"), "suggestions": suggestions,
+            "rejected_count": rejected}
 
 
 @router.post("/seasonal", status_code=201)

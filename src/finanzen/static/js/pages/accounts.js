@@ -14,7 +14,7 @@ export function Accounts() {
   const row = (a) => html`<tr key=${a.id} class=${a.archived ? "faded" : ""}>
     <td><a class="tx-name" href=${accountLink(a)}>${a.name}</a>
       <div class="tx-purpose">${[a.institution, a.iban ? ibanSpaced(a.iban) : a.card_last4 && `Karte •••• ${a.card_last4}`, a.note].filter(Boolean).join(" · ")}</div></td>
-    <td>${ACCOUNT_TYPES[a.type]}${!a.include_in_total ? html`<span class="hint">zählt nicht zum Vermögen</span>` : ""}${!a.include_in_forecast ? html`<span class="hint">nicht im Forecast</span>` : ""}</td>
+    <td>${ACCOUNT_TYPES[a.type]}${!a.include_in_total ? html`<span class="hint">zählt nicht zum Vermögen</span>` : ""}${!a.include_in_forecast ? html`<span class="hint">kein Alltagskonto</span>` : ""}</td>
     <td class="muted">${a.connection_name ? html`${a.connection_name}<span class="hint">zuletzt ${dateTimeDe(a.last_sync_at)}</span>` : count(a.transaction_count, "Umsatz", "Umsätze")}</td>
     <td class="num"><strong>${eur(a.balance_cents)}</strong>${a.last_anchor && html`<span class="hint">bestätigt am ${dateDe(a.last_anchor.date)}</span>`}</td>
     <td class="actions-cell">${a.type === "depot" && html`<a class="button quiet small" href=${accountLink(a)}>Positionen</a>`}${a.type === "loan" && html`<a class="button quiet small" href=${accountLink(a)}>Tilgungsplan</a>`}
@@ -77,7 +77,7 @@ function AccountForm({ account, onClose, onSaved }) {
       <${Field} label="Notiz" class="full"><input ...${field("note")} /><//>
     </div>
     <${Check} label="Zählt zum Gesamtvermögen" ...${check("include_in_total")} />
-    <${Check} label="In den Forecast einbeziehen" hint="Für Konten, von denen du laufende Ausgaben bezahlst. Depots und Kredite eher nicht." ...${check("include_in_forecast")} />
+    <${Check} label="Alltagskonto" hint="Von diesem Konto bezahlst du laufende Ausgaben. Der Forecast zeigt, wie sich das Geld auf allen Alltagskonten entwickelt. Sparkonten, Depots und Kredite eher nicht." ...${check("include_in_forecast")} />
     ${account && html`<${Check} label="Archivieren" hint="Für geschlossene Konten. Die Umsätze bleiben in den Auswertungen." ...${check("archived")} />`}
     <${FormError} error=${error} /><//>`;
 }

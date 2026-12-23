@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import rows
+from . import recurring, variable
 from .ledger import balance_series, load_ledgers
 from .schedule import add_months, month_end, month_start
 
@@ -57,7 +58,29 @@ def previous_period(start: date, end: date) -> tuple[date, date]:
     return start - timedelta(days=length), start - timedelta(days=1)
 
 
-def summary(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None = None) -> dict:
+def _kept(conn: sqlite3.Connection, start: date, end: date) -> int | None:
+    """Um wie viel Einnahmen, Ausgaben und Umbuchungen die Alltagskonten verändert haben. Der Rest des Überschusses liegt woanders.
+
+    Ohne Kreditkartenkonto lässt sich das nicht sagen: Die Abrechnung sähe aus wie Gespartes.
+    """
+    accounts = variable.forecast_accounts(conn)
+    if not accounts:
+        return None
+    entries = list(variable.entries(conn, accounts, start, end + timedelta(days=1), variable.ALL_CONTRACTS))
+    if any(e["slug"] == "card_settlement" for e in entries):
+        return None
+    return sum(e["amount_cents"] for e in entries)
+
+
+def _pending_income(conn: sqlite3.Connection, today: date) -> int:
+    """Einnahmen aus Verträgen, die diesen Monat noch kommen. Vor dem Gehalt sieht der Überschuss sonst zu schlecht aus."""
+    return sum(c["amount_cents"] * len(recurring.upcoming(c, today, month_end(today))) for c in recurring.list_contracts(conn, today)
+               if c["status"] in ("active", "suggested") and c["amount_cents"] > 0 and c["category_kind"] != "transfer"
+               and c["counter_account_id"] is None)
+
+
+def summary(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None = None, today: date | None = None) -> dict:
+    today = today or date.today()
     entries = _entries(conn, start, end, account_ids)
     before_start, before_end = previous_period(start, end)
     earliest = conn.execute("SELECT MIN(booking_date) FROM transactions").fetchone()[0]
@@ -79,6 +102,8 @@ def summary(conn: sqlite3.Connection, start: date, end: date, account_ids: list[
     return {
         "from": start.isoformat(), "to": end.isoformat(),
         "totals": _totals(entries),
+        "kept_cents": None if account_ids else _kept(conn, start, end),
+        "pending_income_cents": _pending_income(conn, today) if not account_ids and start <= today <= end else 0,
         "previous": previous,
         "previous_from": before_start.isoformat(), "previous_to": before_end.isoformat(),
         "months": list(months.values()),

@@ -136,6 +136,19 @@ function PeriodSection({ params }) {
         accountName=${accounts && accounts.split(",").length === 1 ? allAccounts.find((a) => String(a.id) === accounts)?.name : null} />`}`;
 }
 
+/** Wo der Überschuss geblieben ist. Ohne diesen Satz passt er scheinbar nicht zum Forecast, der nur die Alltagskonten zeigt. */
+function Whereabouts({ net, kept, pending }) {
+  const saved = kept == null ? 0 : net - kept;
+  const open = pending > 0 && html`Für ${monthName(today())} werden noch <strong>${eur0(pending)}</strong> Einnahmen erwartet, sie fehlen hier. `;
+  if (Math.abs(saved) < 100) return open && html`<p class="lead">${open}</p>`;
+  const amount = (cents) => html`<strong>${eur0(Math.abs(cents))}</strong>`;
+  const change = html`${amount(kept)} ${kept < 0 ? "weniger" : "mehr"}`;
+  const text = saved < 0 ? html`${amount(saved)} kamen von Spar- und anderen Konten dazu. Auf deinen Alltagskonten wurden es dadurch ${change}.`
+    : net >= saved ? html`Vom Überschuss gingen ${amount(saved)} auf Spar- und andere Konten, ${amount(kept)} blieben auf deinen Alltagskonten.`
+      : html`${amount(saved)} gingen auf Spar- und andere Konten${net > 0 ? ", mehr als der Überschuss" : ""}. Auf deinen Alltagskonten wurden es deshalb ${change}.`;
+  return html`<p class="lead">${text} ${open}<a href=${link("forecast")}>Wie es dort weitergeht</a></p>`;
+}
+
 function PeriodCharts({ data, worth, loading, toList, accountName }) {
   const { totals, previous, months } = data;
   const compare = `${dateDe(data.previous_from)} – ${dateDe(data.previous_to)}`;
@@ -161,6 +174,7 @@ function PeriodCharts({ data, worth, loading, toList, accountName }) {
       <${Stat} label="Sparquote" value=${totals.savings_rate == null ? "–" : percent(totals.savings_rate)} hint="Anteil der Einnahmen, der übrig bleibt"
         delta=${previous?.savings_rate != null && totals.savings_rate != null && { positive: totals.savings_rate > previous.savings_rate, text: `Vorzeitraum ${percent(previous.savings_rate)}` }} />
     </div>
+    <${Whereabouts} net=${totals.net_cents} kept=${data.kept_cents} pending=${data.pending_income_cents} />
     <div class="grid">
       <${ChartCard} class="span-7" title="Verlauf nach Monaten" loading=${loading}
           legend=${[{ label: "Einnahmen", color: INCOME }, { label: "Ausgaben", color: EXPENSE }]}

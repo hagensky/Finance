@@ -178,7 +178,7 @@ def test_seasonal_month_does_not_raise_the_typical_month(conn, seasonal_year):
     account = seasonal_year
     ingest.insert_transaction(conn, tx("2026-12-15", -500, "Juwelier"), account, "manual", category_id=category_id(conn, "gifts"))
     decide(conn, {"category_id": category_id(conn, "gifts"), "month": 12, "amount_cents": -50000, "based_on": "2026-12"})
-    items = seasonal.for_accounts(conn, [account])
+    items = seasonal.for_accounts(conn, [account], january)
     # Zweiter Ausreißer: Weglassen des höchsten Monats allein genügt dann nicht mehr.
     ingest.insert_transaction(conn, tx("2026-10-15", -600, "Reparatur"), account, "manual", category_id=category_id(conn, "car"))
     without, plain = forecast.baseline(conn, [account], january, items), forecast.baseline(conn, [account], january)
@@ -255,7 +255,7 @@ def test_seasonal_on_last_day_of_month(conn, seasonal_year):
 
 
 def test_seasonal_through_the_api(client):
-    assert client.get("/api/seasonal").json() == {"accepted": [], "suggestions": {"ready": False, "months_available": 0, "items": []},
+    assert client.get("/api/seasonal").json() == {"accepted": [], "automatic": [], "suggestions": {"ready": False, "months_available": 0, "items": []},
                                                   "rejected_count": 0}
     categories = {c["slug"]: c["id"] for c in client.get("/api/categories").json()}
     body = {"category_id": categories["gifts"], "month": 12, "amount_cents": -40000, "based_on": "2025-12", "status": "accepted"}

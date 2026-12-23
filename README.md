@@ -32,7 +32,7 @@ Zum Ausprobieren gibt es eine Demo mit erfundenen Konten, einer simulierten Bank
 | Auswertung | Alle Kategorien über die Monate, bis zu den einzelnen Umsätzen. Jahresvergleich mit den größten Veränderungen, Summen je Schlagwort |
 | Belege | PDF und Fotos an Umsätze hängen, ansehen und nach „Mit Beleg“ oder „Ohne Beleg“ filtern. Sie liegen verschlüsselt in der Datenbank und sind in jeder Sicherung enthalten |
 | Steuer | Umsätze oder Teile davon nach Art markieren, auch über Regeln. Jahresliste mit Belegen zum Drucken und als CSV. Sie hilft beim Sammeln und bewertet nichts steuerlich |
-| Forecast | 3 bis 24 Monate mit Bandbreite, tiefster Kontostand, Warnschwelle, geplante Zahlungen, saisonale Ausgaben wie Weihnachten oder Urlaub, Was-wäre-wenn |
+| Forecast | 3 bis 24 Monate mit Bandbreite, für die Alltagskonten oder das Gesamtvermögen. Dazu die Rechnung hinter der Veränderung, tiefster Kontostand, Warnschwelle, geplante Zahlungen, Saisonales wie Weihnachten, Urlaub oder Weihnachtsgeld und Was-wäre-wenn, auch mit angenommener Wertentwicklung des Depots |
 | Verträge | Erkennt regelmäßige Zahlungen, Preisänderungen und beendete Verträge, erinnert an Kündigungsfristen |
 | Budgets | Monatliche Obergrenzen mit Stand und Durchschnitt |
 | Sparziele | Betrag und Termin je Ziel, nötige Rate, voraussichtlicher Zeitpunkt. Mehrere Ziele auf einem Konto werden der Reihe nach gefüllt |

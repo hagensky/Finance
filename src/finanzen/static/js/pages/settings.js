@@ -31,7 +31,7 @@ function LowBalance({ value }) {
     toast("Warnschwelle gespeichert.");
   });
   return html`<form class="card stack" onSubmit=${submit}><h2>Warnschwelle im Forecast</h2>
-    <${Field} label="Warnen, wenn das verfügbare Geld unter diesen Betrag fällt"><${MoneyInput} value=${amount} onChange=${setAmount} /><//><${FormError} error=${error} /><div><button class="primary" disabled=${busy}>Speichern</button></div></form>`;
+    <${Field} label="Warnen, wenn das Geld auf den Alltagskonten unter diesen Betrag fällt"><${MoneyInput} value=${amount} onChange=${setAmount} /><//><${FormError} error=${error} /><div><button class="primary" disabled=${busy}>Speichern</button></div></form>`;
 }
 
 function Password() {
