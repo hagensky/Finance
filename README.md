@@ -28,7 +28,8 @@ uv run finanzen --demo   # erfundene Konten, simulierte Bank, kein Passwort
 | Übersicht | Vermögen, Ausgabentempo im laufenden Monat, nächste Buchungen, Budgets, Sparziele, Einnahmen und Ausgaben nach Monat und Kategorie, Vergleich mit dem Vorzeitraum |
 | Umsätze | Suche und Filter, Kategorie per Klick, auf ähnliche Umsätze anwenden, Aufteilen auf mehrere Kategorien, Schlagwörter, Notizen, Sammelbearbeitung, eigene Umsätze erfassen, CSV-Export |
 | Auswertung | Alle Kategorien über die Monate, bis zu den einzelnen Umsätzen. Jahresvergleich mit den größten Veränderungen, Summen je Schlagwort |
-| Steuer | Umsätze oder Teile davon nach Art markieren, auch über Regeln. Jahresliste zum Drucken und als CSV. Sie hilft beim Sammeln und bewertet nichts steuerlich |
+| Belege | PDF und Fotos an Umsätze hängen, ansehen und nach „Mit Beleg“ oder „Ohne Beleg“ filtern. Sie liegen verschlüsselt in der Datenbank und sind in jeder Sicherung enthalten |
+| Steuer | Umsätze oder Teile davon nach Art markieren, auch über Regeln. Jahresliste mit Belegen zum Drucken und als CSV. Sie hilft beim Sammeln und bewertet nichts steuerlich |
 | Forecast | 3 bis 24 Monate mit Bandbreite, tiefster Kontostand, Warnschwelle, geplante Zahlungen, saisonale Ausgaben wie Weihnachten oder Urlaub, Was-wäre-wenn |
 | Verträge | Erkennt regelmäßige Zahlungen, Preisänderungen und beendete Verträge, erinnert an Kündigungsfristen |
 | Budgets | Monatliche Obergrenzen mit Stand und Durchschnitt |
@@ -62,7 +63,7 @@ Außerhalb dieses Ordners, damit sie nie versehentlich ins Repository geraten:
 | macOS | `~/Library/Application Support/Finanzen` |
 | Windows | `%APPDATA%\Finanzen` |
 
-- Vor jedem Import und Abruf entsteht eine Sicherung unter `backups/`, die letzten 20 bleiben erhalten. Von Hand geht es unter „Einstellungen“.
+- Vor jedem Import und Abruf entsteht eine Sicherung unter `backups/`, die letzten 20 bleiben erhalten. Werden sie durch viele Belege zusammen größer als 2 GB, sind es weniger, mindestens aber die letzten 5. Von Hand geht es unter „Einstellungen“.
 - **Wiederherstellen:** unter „Einstellungen“ bei „Sicherungen“, aus der Liste oder aus einer Datei. Auf einem neuen Rechner gleich beim ersten Start über „Ich habe schon eine Sicherung“. Gebraucht wird das Passwort vom Zeitpunkt der Sicherung oder der Wiederherstellungsschlüssel. Der bisherige Stand wird vorher selbst gesichert.
 
 ## Verschlüsselung

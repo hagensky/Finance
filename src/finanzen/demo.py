@@ -13,7 +13,16 @@ from . import db
 from .banking.base import Challenge, FetchedAccount, FetchResult, Interaction
 from .importers.base import ParsedStatement, Position, RawTransaction
 from .importers.orders import OrderFile, OrderItem, RawOrder
-from .services import holdings, ingest, ledger, marks, orders, recurring, seasonal
+from .services import (
+    holdings,
+    ingest,
+    ledger,
+    marks,
+    orders,
+    receipts,
+    recurring,
+    seasonal,
+)
 from .services.schedule import add_months, month_end, month_start
 
 GIRO_IBAN = "DE02120300000000202051"  # Beispiel-IBAN aus der Bundesbank-Dokumentation
@@ -196,6 +205,25 @@ def _explain_orders(conn: sqlite3.Connection, rng: random.Random) -> None:
     orders.store(conn, OrderFile("amazon", amazon), "Bestellungen.zip")
 
 
+def _invoice(title: str, *lines: str) -> bytes:
+    """Kleinstmögliches PDF mit ein paar Textzeilen."""
+    def text(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    page = f"BT /F1 20 Tf 60 760 Td ({text(title)}) Tj /F1 12 Tf " + " ".join(f"0 -28 Td ({text(line)}) Tj" for line in lines) + " ET"
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> >> >>",
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+               f"<< /Length {len(page.encode('cp1252'))} >>\nstream\n{page}\nendstream"]
+    result, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(result))
+        result += f"{number} 0 obj\n{body}\nendobj\n".encode("cp1252")
+    table = "".join(f"{offset:010} 00000 n \n" for offset in offsets)
+    return result + (f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+                     f"startxref\n{len(result)}\n%%EOF\n").encode()
+
+
 def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
     """Schlagwörter, Steuer-Merker und ein angenommener saisonaler Posten."""
     def ids(*names: str) -> list[int]:
@@ -212,6 +240,12 @@ def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
         conn.execute("UPDATE transactions SET note = 'Nur Arbeitskosten und Anfahrt' WHERE id = ?", (tx_id,))
     for tx_id in ids("Akademie Beispiel"):
         marks.set_tax(conn, tx_id, "work", None)
+    for tx_id in ids("Akademie Beispiel", "Sanitär Beispiel GmbH"):
+        tx = conn.execute("SELECT counterparty, booking_date, amount_cents FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        day, amount = date.fromisoformat(tx["booking_date"]), abs(tx["amount_cents"])
+        receipts.store(conn, tx_id, f"Rechnung {tx['counterparty']}.pdf", _invoice(
+            tx["counterparty"], f"Rechnung vom {day:%d.%m.%Y}", f"Gesamtbetrag: {amount // 100},{amount % 100:02} EUR",
+            "Erfundene Rechnung aus den Demodaten"))
     conn.execute("INSERT INTO rules(field, match_type, pattern, tax_type, created_at) VALUES ('counterparty', 'contains', 'Tierheim', 'donations', ?)",
                  (db.now_iso(),))
     marks.apply_rules(conn)

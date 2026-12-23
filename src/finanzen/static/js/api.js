@@ -5,10 +5,11 @@ export class ApiError extends Error {
   }
 }
 
-/** Anfrage an das Backend. `body` als JSON, `form` als FormData (Datei-Upload). */
-export async function api(path, { method, body, form } = {}) {
-  const options = { method: method || (body || form ? "POST" : "GET"), headers: { "X-Finanzen": "1" }, credentials: "same-origin" };
+/** Anfrage an das Backend. `body` als JSON, `form` als FormData, `file` als Datei ohne Formular. */
+export async function api(path, { method, body, form, file } = {}) {
+  const options = { method: method || (body || form || file ? "POST" : "GET"), headers: { "X-Finanzen": "1" }, credentials: "same-origin" };
   if (form) options.body = form;
+  else if (file) options.body = file;
   else if (options.method !== "GET") {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body ?? {});

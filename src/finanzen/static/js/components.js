@@ -25,6 +25,8 @@ const ICONS = {
   download: "M10 3v10M6 9l4 4 4-4M3 14v3h14v-3",
   settings: "M4 6h7M15 6h1M4 14h1M9 14h7M13 4v4M7 12v4",
   plus: "M10 4v12M4 10h12",
+  clip: "M15.5 9.5l-5.7 5.7a3.2 3.2 0 0 1-4.6-4.6l6.4-6.3a2.1 2.1 0 0 1 3 3L8.4 13.5a1 1 0 0 1-1.5-1.5l5.4-5.3",
+  file: "M5 2.5h6.5L15.5 6.5v11H5zM11.5 2.5v4h4M8 10.5h5M8 13.5h5",
   close: "M5 5l10 10M15 5L5 15",
   check: "M4 10l4 4 8-9",
   warning: "M10 3l8 14H2zM10 8v4M10 14.5h.01",

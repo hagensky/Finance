@@ -1,6 +1,7 @@
 import { api } from "../api.js";
 import { Check, Field, FormError, Icon, Modal, MoneyInput, Notice, PageHead, confirmAction, toast, useStore } from "../components.js";
 import { ACCOUNT_TYPES, accountLink, count, dateDe, dateTimeDe, eur, go, html, ibanSpaced, link, today, useApi, useForm, useState, useSubmit } from "../util.js";
+import { receiptWarning } from "../receipts.js";
 import { TransactionForm } from "./transactions.js";
 
 export function Accounts() {
@@ -52,7 +53,7 @@ function AccountForm({ account, onClose, onSaved }) {
     if (created && ["depot", "loan"].includes(values.type)) go(values.type === "loan" ? "kredit" : "depot", { id: created.id });
   });
   const remove = async () => {
-    const text = `Das Konto „${account.name}“ und ${count(account.transaction_count, "zugehöriger Umsatz", "alle zugehörigen Umsätze")} werden gelöscht. Archivieren blendet das Konto nur aus und behält die Umsätze in den Auswertungen.`;
+    const text = `Das Konto „${account.name}“ und ${count(account.transaction_count, "zugehöriger Umsatz", "alle zugehörigen Umsätze")} werden gelöscht.${receiptWarning(account.receipt_count)} Archivieren blendet das Konto nur aus und behält die Umsätze in den Auswertungen.`;
     if (!(await confirmAction({ title: "Konto löschen?", text, confirm: "Konto und Umsätze löschen" }))) return;
     try {
       await api(`/accounts/${account.id}`, { method: "DELETE" });

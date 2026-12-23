@@ -1,6 +1,7 @@
 import { api } from "../api.js";
 import { AccountSelect, Check, Field, FormError, Icon, Notice, PageHead, Spinner, confirmAction, toast, useStore } from "../components.js";
 import { count, dateDe, dateTimeDe, eur, html, link, signed, useApi, useRef, useState } from "../util.js";
+import { receiptWarning } from "../receipts.js";
 import { OrderHelp, OrderOverview, OrderPreview } from "./orders.js";
 
 const COLUMNS = [
@@ -47,7 +48,7 @@ export function Imports() {
   };
   const close = () => { setFile(null); setPreview(null); setError(null); setOrders(null); };
   const undo = async (item) => {
-    if (!(await confirmAction({ title: "Import zurücknehmen?", text: `Alles aus „${item.label}“ wird entfernt${item.current_count ? ` (${count(item.current_count, "Umsatz", "Umsätze")})` : ""}, auch der gemeldete Kontostand. Von Hand erfasste Umsätze, die der Import ergänzt hat, bekommen ihre alten Angaben zurück. Vorher wird eine Sicherung angelegt.`, confirm: "Zurücknehmen" }))) return;
+    if (!(await confirmAction({ title: "Import zurücknehmen?", text: `Alles aus „${item.label}“ wird entfernt${item.current_count ? ` (${count(item.current_count, "Umsatz", "Umsätze")})` : ""}, auch der gemeldete Kontostand.${receiptWarning(item.receipt_count)} Von Hand erfasste Umsätze, die der Import ergänzt hat, bekommen ihre alten Angaben zurück. Vorher wird eine Sicherung angelegt.`, confirm: "Zurücknehmen" }))) return;
     try {
       const { deleted, restored } = await api(`/imports/${item.id}`, { method: "DELETE" });
       toast(`${count(deleted, "Umsatz", "Umsätze")} entfernt${restored ? `, ${count(restored, "eigener Eintrag", "eigene Einträge")} wiederhergestellt` : ""}.`);

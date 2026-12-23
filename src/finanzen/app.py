@@ -24,6 +24,7 @@ from .api import (
     imports,
     orders,
     planning,
+    receipts,
     system,
     tags,
     transactions,
@@ -72,7 +73,7 @@ def create_app(config: Config) -> FastAPI:
             if path == auth_routes.RESTORE_AT_SETUP and not await run_in_threadpool(auth_routes.nothing_to_protect, vault, config):
                 return JSONResponse({"detail": "Bitte zuerst anmelden. Danach geht es unter „Einstellungen“ bei „Sicherungen“."}, 409)
         response = await call_next(request)
-        response.headers["Content-Security-Policy"] = CSP
+        response.headers.setdefault("Content-Security-Policy", CSP)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
@@ -98,7 +99,7 @@ def create_app(config: Config) -> FastAPI:
     async def conflict(_: Request, __: sqlite3.IntegrityError) -> JSONResponse:
         return JSONResponse({"detail": "Die Änderung passt nicht zu den vorhandenen Daten."}, 409)
 
-    for module in (auth_routes, accounts, assets, transactions, orders, categories, tags, planning, goals, imports, bank, system):
+    for module in (auth_routes, accounts, assets, transactions, receipts, orders, categories, tags, planning, goals, imports, bank, system):
         app.include_router(module.router)
 
     @app.get("/", include_in_schema=False)

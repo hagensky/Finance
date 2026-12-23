@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { Field, FormError, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, toast, useStore } from "../components.js";
-import { html, useApi, useForm, useState, useSubmit } from "../util.js";
+import { fileSize, html, useApi, useForm, useState, useSubmit } from "../util.js";
 import { RestoreFields, backupLabel, useRestore } from "./login.js";
 
 export function Settings() {
@@ -67,7 +67,7 @@ function Backups() {
   const { busy, error, submit } = useSubmit(async () => { await api("/backups", { method: "POST" }); await reload(); toast("Sicherung angelegt."); });
   return html`<section class="card stack"><div class="row spread"><h2>Sicherungen</h2><button class="small" disabled=${busy} onClick=${submit}>Jetzt sichern</button></div>
     <p class="muted">Vor jedem Import und Bankabruf wird automatisch gesichert, die letzten 20 bleiben erhalten. Lade ab und zu eine herunter und lege sie auf ein anderes Laufwerk.</p><${FormError} error=${error} />
-    ${data?.length ? html`<ul class="simple-list">${data.slice(0, 8).map((b) => html`<li key=${b.name}><span class="grow" title=${b.name}>${backupLabel(b.name)}</span>${!b.encrypted && html`<span class="tag warning">Unverschlüsselt</span>`}<span class="muted">${Math.max(1, Math.round(b.size / 1024))} KB</span>
+    ${data?.length ? html`<ul class="simple-list">${data.slice(0, 8).map((b) => html`<li key=${b.name}><span class="grow" title=${b.name}>${backupLabel(b.name)}</span>${!b.encrypted && html`<span class="tag warning">Unverschlüsselt</span>`}<span class="muted">${fileSize(b.size)}</span>
       <a href=${`api/backups/${b.name}`} download>Herunterladen</a>${!session.demo && html`<button class="link" onClick=${() => setRestoring(b.name)}>Einspielen</button>`}</li>`)}</ul>` : html`<p class="empty">Noch keine Sicherung.</p>`}
     ${!session.demo && html`<div><button onClick=${() => setRestoring("")}>Sicherung aus Datei einspielen</button></div>`}
     ${restoring != null && html`<${RestoreDialog} name=${restoring} onClose=${() => setRestoring(null)} />`}</section>`;

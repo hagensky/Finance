@@ -12,7 +12,7 @@ from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import now_iso, rows
 from ..textnorm import clean
-from . import rules
+from . import receipts, rules
 
 TAX_TYPES = {
     "work": "Werbungskosten & Arbeitsmittel",
@@ -158,14 +158,17 @@ def tax_report(conn: sqlite3.Connection, year: int | None, today: date) -> dict:
         "SELECT DISTINCT substr(booking_date, 1, 4) FROM transactions WHERE tax_type IS NOT NULL ORDER BY 1 DESC")]
     if year is None:
         year = years[0] if years else today.year
-    groups = {key: {"type": key, "label": label, "total_cents": 0, "items": []} for key, label in TAX_TYPES.items()}
-    for tx in rows(conn.execute(
+    marked = rows(conn.execute(
         """SELECT t.id, t.booking_date, t.amount_cents, COALESCE(t.tax_amount_cents, t.amount_cents) AS tax_amount_cents,
                   CASE WHEN t.merchant <> '' THEN t.merchant ELSE t.counterparty END AS counterparty, t.purpose,
                   t.merchant_items, t.note, t.tax_type, a.name AS account_name, c.name AS category_name
              FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN categories c ON c.id = t.category_id
             WHERE t.tax_type IS NOT NULL AND t.booking_date BETWEEN ? AND ? ORDER BY t.booking_date, t.id""",
-        (f"{year:04}-01-01", f"{year:04}-12-31"))):
+        (f"{year:04}-01-01", f"{year:04}-12-31")))
+    attached = receipts.by_transaction(conn, [t["id"] for t in marked])
+    groups = {key: {"type": key, "label": label, "total_cents": 0, "items": []} for key, label in TAX_TYPES.items()}
+    for tx in marked:
+        tx["receipts"] = attached[tx["id"]]
         group = groups[tx.pop("tax_type")]
         group["total_cents"] += tx["tax_amount_cents"]
         group["items"].append(tx)

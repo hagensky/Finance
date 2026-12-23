@@ -6,7 +6,6 @@ Mit grober Einschätzung des Aufwands. Nichts davon ist schon gebaut.
 
 | Idee | Nutzen | Aufwand |
 |---|---|---|
-| **Belege anhängen** | Rechnung oder Garantie direkt am Umsatz ablegen | mittel |
 | **Gemeinsame Ausgaben** | Anteile von Partner oder WG festhalten, Ausgleich berechnen | mittel |
 
 ## Für den Serverbetrieb

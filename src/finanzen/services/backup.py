@@ -13,6 +13,7 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 KEEP = 20
+# Belege können Sicherungen groß machen. Darüber bleiben weniger übrig, die neuesten aber immer.
+MAX_TOTAL_BYTES, KEEP_ALWAYS = 2 * 1024**3, 5
 SUFFIX, OLD_SUFFIX = ".sicherung", ".db"
 DATABASE, WAL, KEYFILE = "finanzen.db", "finanzen.db-wal", "finanzen.schluessel"
 _README = """Sicherung der Anwendung „Finanzen“, verschlüsselt mit SQLCipher 4.
@@ -48,9 +51,15 @@ def create_backup(vault: Vault, reason: str = "manuell") -> Path:
             destination.close()
             source.close()
         _pack(folder, target, {DATABASE: folder / DATABASE, KEYFILE: vault.key_path})
-    for old in list_backups(vault.backup_dir, vault.path.stem)[KEEP:]:
+    for old in _surplus(list_backups(vault.backup_dir, vault.path.stem)):
         old.unlink()
     return target
+
+
+def _surplus(backups: list[Path]) -> list[Path]:
+    totals = accumulate(p.stat().st_size for p in backups)
+    return [p for i, (p, total) in enumerate(zip(backups, totals, strict=True))
+            if i >= KEEP or (i >= KEEP_ALWAYS and total > MAX_TOTAL_BYTES)]
 
 
 def list_backups(backup_dir: Path, stem: str) -> list[Path]:

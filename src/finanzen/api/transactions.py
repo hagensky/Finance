@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..importers.base import RawTransaction
-from ..services import enrich, marks, orders
+from ..services import enrich, marks, orders, receipts
 from ..services.categorize import KEY, Categorizer, recategorize
 from ..services.ingest import insert_transaction
 from ..services.transfers import release_orphans
@@ -95,6 +95,7 @@ class Filters:
         import_id: int | None = None,
         tag: int | None = None,
         tax: str = "",
+        receipt: Literal["", "yes", "no"] = "",
     ) -> None:
         conditions, self.parameters = ["1 = 1"], []
 
@@ -139,6 +140,8 @@ class Filters:
             add("t.tax_type IS NOT NULL")
         elif tax:
             add("t.tax_type = ?", tax)
+        if receipt:
+            add(f"{'NOT ' if receipt == 'no' else ''}EXISTS (SELECT 1 FROM receipts b WHERE b.transaction_id = t.id)")
         self.where = " AND ".join(conditions)
 
 
@@ -162,10 +165,11 @@ _SORT = {
 
 
 def _with_details(conn, items: list[dict]) -> list[dict]:
-    """Aufteilung und Schlagwörter ergänzen."""
+    """Aufteilung, Schlagwörter und Belege ergänzen."""
     by_id = {t["id"]: t for t in items}
+    attached = receipts.by_transaction(conn, by_id)
     for item in items:
-        item["splits"], item["tags"] = [], []
+        item["splits"], item["tags"], item["receipts"] = [], [], attached[item["id"]]
         for internal in ("fingerprint", "merged_original"):
             item.pop(internal, None)
     if by_id:
@@ -201,7 +205,7 @@ def export_csv(conn: Db, filters: FilterSet) -> Response:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow(["Buchungsdatum", "Wertstellung", "Konto", "Empfänger/Auftraggeber", "Verwendungszweck", "IBAN",
-                     "Hauptkategorie", "Kategorie", "Betrag", "Notiz", "Händler", "Artikel", "Schlagwörter", "Steuer"])
+                     "Hauptkategorie", "Kategorie", "Betrag", "Notiz", "Händler", "Artikel", "Schlagwörter", "Steuer", "Belege"])
     items = db.rows(conn.execute(f"{_SELECT} {_FROM} WHERE {filters.where} ORDER BY t.booking_date, t.id",
                                  filters.parameters))
     for start in range(0, len(items), 500):
@@ -214,7 +218,7 @@ def export_csv(conn: Db, filters: FilterSet) -> Response:
                              csv_safe(t["purpose"]), t["counterparty_iban"], "" if t["splits"] else t["parent_name"] or "",
                              part["category_name"] or "", amount, csv_safe(part["note"] or t["note"]),
                              csv_safe(t["merchant"]), csv_safe(t["merchant_items"]), csv_safe(", ".join(t["tags"])),
-                             marks.TAX_TYPES.get(t["tax_type"], "")])
+                             marks.TAX_TYPES.get(t["tax_type"], ""), csv_safe(", ".join(r["name"] for r in t["receipts"]))])
     return csv_download(buffer.getvalue(), f"umsaetze-{date.today()}.csv")
 
 

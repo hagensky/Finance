@@ -419,6 +419,20 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (order_id, combination)
     ) WITHOUT ROWID;
     """,
+    """
+    -- Belege liegen in der Datenbank, damit sie verschlüsselt und in jeder Sicherung enthalten sind.
+    CREATE TABLE receipts (
+        id             INTEGER PRIMARY KEY,
+        transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+        name           TEXT NOT NULL,
+        media_type     TEXT NOT NULL,
+        size           INTEGER NOT NULL,
+        digest         TEXT NOT NULL,
+        created_at     TEXT NOT NULL,
+        content        BLOB NOT NULL,  -- zuletzt: Die Angaben davor lassen sich lesen, ohne die ganze Datei zu laden.
+        UNIQUE (transaction_id, digest)
+    );
+    """,
 ]
 
 

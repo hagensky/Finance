@@ -28,6 +28,7 @@ uv run ruff check src tests
 - `src/finanzen/services/`: Fachlogik ohne HTTP (Kontostände, Dubletten, Kategorien, Umbuchungen, Verträge, Forecast)
   - `rules.py` und `marks.py`: Regeln vergeben Kategorie, Schlagwort und Steuer-Merker. Was von Hand gesetzt oder entfernt wurde, ändern sie nicht.
   - `orders.py`: Zahlungen von PayPal und Amazon erklären vorhandene Umsätze (`transactions.merchant`), sie sind selbst keine Umsätze. `enrich.py` legt fest, was nach neuen Umsätzen nacheinander läuft.
+  - `receipts.py`: Belege als Inhalt in der Datenbank, nie als Datei daneben. Das Format wird am Inhalt erkannt; angenommen wird nur, was der Browser nicht als Code ausführt. Hochladen ohne Formular, weil Formulare größere Dateien lesbar zwischenlagern.
   - `amortization.py`: Tilgungsplan ohne Datenbank, `loans.py` wendet ihn auf Kreditkonten an.
 - `src/finanzen/api/`: dünne HTTP-Schicht
 - `src/finanzen/desktop.py`: Start per Doppelklick ohne Konsole. `instance.py` sorgt für höchstens eine laufende Anwendung je Datenverzeichnis, `server.py` für Bereitschaft und Beenden.

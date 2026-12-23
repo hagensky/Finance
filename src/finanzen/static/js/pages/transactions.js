@@ -7,6 +7,7 @@ import {
   count, dateDe, eur, html, ibanSpaced, link, query, replaceRoute, signed, today, txName, useApi, useDebounced, useEffect, useForm, useRef,
   useState, useSubmit,
 } from "../util.js";
+import { ReceiptPicker, Receipts, receiptWarning, uploadReceipts } from "../receipts.js";
 
 const LIMIT = 100;
 const TYPE_LABEL = { manual: "Von Hand erfasst", csv: "Datei-Import", fints: "Bankabruf", demo: "Demo" };
@@ -28,7 +29,7 @@ export function Transactions({ params }) {
 
   const range = resolvePeriod(period);
   const { sort = "date" } = params;
-  const keys = ["q", "accounts", "category", "direct", "kind", "amount_min", "amount_max", "recurring_id", "import_id", "tag", "tax"];
+  const keys = ["q", "accounts", "category", "direct", "kind", "amount_min", "amount_max", "recurring_id", "import_id", "tag", "tax", "receipt"];
   const filter = range && { ...Object.fromEntries(keys.map((k) => [k, params[k]])), from: range[0], to: range[1] };
   const { data, error, loading, reload } = useApi(filter && `/transactions${query({ ...filter, sort, limit: LIMIT, offset: page * LIMIT })}`);
   const refresh = () => Promise.all([reload(), reloadStore()]);
@@ -93,6 +94,8 @@ export function Transactions({ params }) {
       ${(tags.length > 0 || params.tag) && html`<select aria-label="Schlagwort" value=${params.tag || ""} onChange=${(e) => set({ tag: e.target.value })}>
         <option value="">Alle Schlagwörter</option>${tags.map((t) => html`<option value=${t.id} key=${t.id}>${t.name}</option>`)}</select>`}
       <${TaxSelect} aria-label="Steuer" value=${params.tax || ""} onChange=${(v) => set({ tax: v })} empty="Steuer: alle" extra=${html`<option value="any">Alles mit Steuer-Merker</option>`} />
+      <select aria-label="Belege" value=${params.receipt || ""} onChange=${(e) => set({ receipt: e.target.value })}>
+        <option value="">Belege: alle</option><option value="yes">Mit Beleg</option><option value="no">Ohne Beleg</option></select>
       <${AmountRange} params=${params} set=${set} />
       ${extraFilter && html`<button class="chip" onClick=${() => set({ recurring_id: "", import_id: "", direct: "" })} title="Filter entfernen"><span>${extraFilter}</span> ✕</button>`}
       ${active && html`<button class="quiet small" onClick=${() => { setText(""); replaceRoute("umsaetze", {}); }}>Filter zurücksetzen</button>`}
@@ -119,6 +122,7 @@ export function Transactions({ params }) {
             ${t.excluded ? html` <span class="tag">nicht ausgewertet</span>` : ""}
             ${t.booking_date > today() && html` <span class="tag">geplant</span>`}
             ${t.tax_type && html` <span class="tag" title=${taxTypes.find((x) => x.id === t.tax_type)?.name}>Steuer</span>`}
+            ${t.receipts.length > 0 && html` <span class="tag" title=${t.receipts.map((r) => r.name).join("\n")}>${t.receipts.length === 1 ? "Beleg" : `${t.receipts.length} Belege`}</span>`}
             ${t.tags.map((name) => html` <span class="tag strong" key=${name}>${name}</span>`)}</div>
             <div class="tx-purpose" title=${[t.merchant_items, t.purpose].filter(Boolean).join("\n")}>${[t.merchant_items, t.merchant && `über ${t.counterparty}`, !t.merchant && !t.merchant_items && t.purpose, t.note && `Notiz: ${t.note}`].filter(Boolean).join(" · ")}</div></td>
           <td>${t.splits.length ? html`<button class="chip" onClick=${() => setOpen(t)}><span>Aufgeteilt (${t.splits.length})</span></button>`
@@ -163,8 +167,8 @@ function AmountRange({ params, set }) {
     if (String(next.amount_min) !== (params.amount_min || "") || String(next.amount_max) !== (params.amount_max || "")) set(next);
   }, [settled]);
   useEffect(() => { if (!params.amount_min && !params.amount_max) setRange([null, null]); }, [params.amount_min, params.amount_max]);
-  return html`<span class="range"><span style="width:110px"><${MoneyInput} aria-label="Betrag ab" placeholder="ab" value=${range[0]} onChange=${(v) => setRange([v, range[1]])} /></span>
-    <span style="width:110px"><${MoneyInput} aria-label="Betrag bis" placeholder="bis" value=${range[1]} onChange=${(v) => setRange([range[0], v])} /></span></span>`;
+  return html`<span class="range"><span style="width:100px"><${MoneyInput} aria-label="Betrag ab" placeholder="ab" value=${range[0]} onChange=${(v) => setRange([v, range[1]])} /></span>
+    <span style="width:100px"><${MoneyInput} aria-label="Betrag bis" placeholder="bis" value=${range[1]} onChange=${(v) => setRange([range[0], v])} /></span></span>`;
 }
 
 /** Umsatz von Hand erfassen, auch für die Zukunft. */
@@ -173,9 +177,11 @@ export function TransactionForm({ onClose, onSaved, accountId }) {
   const usable = accounts.filter((a) => !a.archived);
   const first = usable.find((a) => String(a.id) === String(accountId)) || usable.find((a) => a.type === "cash") || usable[0];
   const { values, field, patch } = useForm({ account_id: first?.id ?? "", booking_date: today(), amount_cents: null, counterparty: "", purpose: "", category_id: "", note: "", tags: [], tax_type: "" });
+  const [files, setFiles] = useState([]);
   const { busy, error, submit } = useSubmit(async () => {
     if (!values.amount_cents) throw new Error("Bitte einen Betrag eingeben.");
-    await api("/transactions", { body: { ...values, account_id: Number(values.account_id), category_id: values.category_id ? Number(values.category_id) : null, tax_type: values.tax_type || null } });
+    const { id } = await api("/transactions", { body: { ...values, account_id: Number(values.account_id), category_id: values.category_id ? Number(values.category_id) : null, tax_type: values.tax_type || null } });
+    await uploadReceipts(id, files);
     await onSaved();
     toast("Umsatz gespeichert.");
     onClose();
@@ -193,6 +199,7 @@ export function TransactionForm({ onClose, onSaved, accountId }) {
       <${TagInput} value=${values.tags} onChange=${(tags) => patch({ tags })} />
       <${Field} label="Steuer" class="full"><${TaxSelect} value=${values.tax_type} onChange=${(v) => patch({ tax_type: v })} /><//>
     </div>
+    <${ReceiptPicker} files=${files} onChange=${setFiles} />
     ${imported && html`<${Notice}>Dieses Konto wird von der Bank abgerufen. Taucht dieselbe Buchung dort auf, werden beide zusammengeführt.<//>`}
     ${values.booking_date > today() && html`<${Notice}>Das Datum liegt in der Zukunft. Der Umsatz erscheint im Forecast.<//>`}
     <${FormError} error=${error} /><//>`;
@@ -222,6 +229,9 @@ function Detail({ tx, onClose, refresh, setCategory }) {
   }, [JSON.stringify(marks)]);
   const [parts, setParts] = useState(partsOf(tx)); // leer: nicht aufgeteilt
   const splitting = parts.length > 0;
+  // Eigene Abfrage: Mit dem Filter „Ohne Beleg“ verschwindet der Umsatz nach dem Anhängen aus der Liste, der Dialog bleibt offen.
+  const { data: attached, reload: reloadReceipts } = useApi(`/transactions/${tx.id}/receipts`);
+  const receipts = attached || tx.receipts;
   const saved = JSON.stringify(partsOf(tx));
   const first = useRef(true);
   // Eine geänderte Zuordnung zu PayPal oder Amazon kann den Umsatz neu aufteilen.
@@ -250,7 +260,7 @@ function Detail({ tx, onClose, refresh, setCategory }) {
     onClose();
   });
   const remove = async () => {
-    const text = manual ? "Der von Hand erfasste Umsatz wird gelöscht." : "Der Umsatz wird gelöscht und beim nächsten Abruf nicht wieder angelegt. Der Kontostand passt danach möglicherweise nicht mehr zur Bank. Soll er nur nicht in den Auswertungen zählen, nutze stattdessen „Nicht auswerten“.";
+    const text = manual ? `Der von Hand erfasste Umsatz wird gelöscht.${receiptWarning(receipts.length)}` : `Der Umsatz wird gelöscht und beim nächsten Abruf nicht wieder angelegt.${receiptWarning(receipts.length)} Der Kontostand passt danach möglicherweise nicht mehr zur Bank. Soll er nur nicht in den Auswertungen zählen, nutze stattdessen „Nicht auswerten“.`;
     if (!(await confirmAction({ title: "Umsatz löschen?", text, confirm: "Löschen" }))) return;
     try {
       await api(`/transactions/${tx.id}`, { method: "DELETE" });
@@ -292,6 +302,7 @@ function Detail({ tx, onClose, refresh, setCategory }) {
     <${TagInput} value=${values.tags} onChange=${(tags) => patch({ tags })} />
     <div class="form-grid"><${Field} label="Steuer" class=${values.tax_type ? "" : "full"}><${TaxSelect} value=${values.tax_type} onChange=${(v) => patch({ tax_type: v })} /><//>
       ${values.tax_type && html`<${Field} label="Davon steuerlich relevant" hint="Leer lassen für den ganzen Betrag."><${MoneyInput} placeholder=${eur(Math.abs(total)).replace(/\s?€/, "")} value=${values.tax_amount_cents} onChange=${(v) => patch({ tax_amount_cents: v })} /><//>`}</div>
+    <${Receipts} transactionId=${tx.id} items=${receipts} onChange=${() => Promise.all([reloadReceipts(), refresh()])} />
     <${Field} label="Notiz"><textarea ...${field("note")}></textarea><//>
     <${Check} label="Nicht auswerten" hint="Zählt weiter für den Kontostand, aber nicht für Einnahmen, Ausgaben und Forecast." ...${check("excluded")} />
     <${FormError} error=${error} /><//>`;

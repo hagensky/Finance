@@ -78,6 +78,7 @@ export const monthTick = (text) => (text.slice(5, 7) === "01" ? `${monthShort(te
 export const dateTimeDe = (text) =>
   text ? new Date(text).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
 /** Name, unter dem ein Umsatz erscheint: der eigentliche Händler, falls er über PayPal bekannt ist. */
+export const fileSize = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${decimalDe((bytes / 1024 / 1024).toFixed(1))} MB`);
 export const txName = (t) => t.merchant || t.counterparty;
 export const ibanSpaced = (iban) => (iban || "").replace(/(.{4})(?=.)/g, "$1 ");
 

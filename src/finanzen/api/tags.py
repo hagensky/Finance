@@ -64,11 +64,11 @@ def tax_report_csv(conn: Db, year: Year = None) -> Response:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow(["Art", "Buchungsdatum", "Konto", "Empfänger/Auftraggeber", "Verwendungszweck", "Artikel", "Kategorie",
-                     "Notiz", "Betrag des Umsatzes", "Davon steuerlich relevant"])
+                     "Notiz", "Belege", "Betrag des Umsatzes", "Davon steuerlich relevant"])
     for group in report["groups"]:
         for t in group["items"]:
             writer.writerow([group["label"], t["booking_date"], t["account_name"], csv_safe(t["counterparty"]),
                              csv_safe(t["purpose"]), csv_safe(t["merchant_items"]), t["category_name"] or "",
-                             csv_safe(t["note"]), csv_amount(t["amount_cents"]), csv_amount(t["tax_amount_cents"])])
-        writer.writerow([group["label"], "", "", "Summe", "", "", "", "", "", csv_amount(group["total_cents"])])
+                             csv_safe(t["note"]), csv_safe(", ".join(r["name"] for r in t["receipts"])), csv_amount(t["amount_cents"]), csv_amount(t["tax_amount_cents"])])
+        writer.writerow([group["label"], "", "", "Summe", "", "", "", "", "", "", csv_amount(group["total_cents"])])
     return csv_download(buffer.getvalue(), f"steuer-{report['year']}.csv")

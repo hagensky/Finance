@@ -52,6 +52,7 @@ def account_overview(conn) -> list[dict]:
     accounts = db.rows(conn.execute(
         """SELECT a.*, b.name AS connection_name,
                   (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS transaction_count,
+                  (SELECT COUNT(*) FROM receipts r JOIN transactions t ON t.id = r.transaction_id WHERE t.account_id = a.id) AS receipt_count,
                   (SELECT MAX(booking_date) FROM transactions t WHERE t.account_id = a.id) AS last_transaction
              FROM accounts a LEFT JOIN bank_connections b ON b.id = a.connection_id
             ORDER BY a.archived, a.sort_order, a.id"""))
