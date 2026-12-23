@@ -61,7 +61,10 @@ def _find_header(rows: list[list[str]]) -> tuple[int, str, dict[str, int]] | Non
 def parse(text: str) -> ParsedStatement | None:
     """Liefert None, wenn die Datei kein DKB-Export ist."""
     for delimiter in (";", ","):
-        rows = read_csv(text, delimiter)
+        try:
+            rows = read_csv(text, delimiter)
+        except StatementError:
+            continue
         header = _find_header(rows)
         if header:
             return _parse_rows(rows, *header)
@@ -132,6 +135,7 @@ def _parse_preamble(rows: list[list[str]], statement: ParsedStatement, is_card: 
             try:
                 statement.balance_cents = parse_amount(value)
                 statement.balance_date = parse_date(balance.group(1))
+                statement.balance_intraday = True
             except ValueError:
                 statement.warnings.append("Der Kontostand im Dateikopf war nicht lesbar.")
             continue

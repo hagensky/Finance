@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
@@ -12,12 +13,12 @@ from ..importers.base import ParsedStatement, RawTransaction
 from ..textnorm import counterparty_key, token_similarity
 from . import ledger
 from .categorize import Categorizer, recategorize
-from .transfers import link_transfers
+from .transfers import link_transfers, release_orphans
 
 NEW = "new"
 DUPLICATE = "duplicate"  # exakt derselbe Umsatz ist schon da
 MERGE = "merge"  # von Hand erfasster Umsatz wird durch die Bankbuchung ergänzt
-SIMILAR = "similar"  # derselbe Umsatz aus anderer Quelle (z. B. CSV und FinTS)
+SIMILAR = "similar"  # derselbe Umsatz aus anderer Quelle (z. B. CSV und FinTS oder CSV und MT940)
 
 
 @dataclass
@@ -38,6 +39,24 @@ class IngestResult:
     new_ids: list[int] = field(default_factory=list)
 
 
+@dataclass
+class UndoResult:
+    deleted: int  # entfernte Umsätze
+    restored: int  # von Hand erfasste Umsätze, die wieder im ursprünglichen Zustand sind
+
+
+def _other_source(row: sqlite3.Row, source: str, origin: str) -> bool:
+    """Stammt der gespeicherte Umsatz aus einer anderen Quelle oder einem anderen Dateiformat?
+
+    Innerhalb desselben Formats genügt der Fingerabdruck. Ähnliche Umsätze sind dort verschiedene Buchungen.
+    """
+    if row["source"] != source:
+        return True
+    if not row["origin"]:  # vor Einführung des Merkmals importiert, Format nur bei XML und MT940 bekannt
+        return origin in ("CAMT", "MT940")
+    return row["origin"] != origin
+
+
 def _similarity(row: sqlite3.Row, tx: RawTransaction) -> float:
     if tx.counterparty_iban and tx.counterparty_iban == row["counterparty_iban"]:
         return 1.0
@@ -46,7 +65,8 @@ def _similarity(row: sqlite3.Row, tx: RawTransaction) -> float:
     return token_similarity(f"{row['counterparty']} {row['purpose']}", f"{tx.counterparty} {tx.purpose}")
 
 
-def plan(conn: sqlite3.Connection, account_id: int, transactions: list[RawTransaction], source: str) -> list[PlannedItem]:
+def plan(conn: sqlite3.Connection, account_id: int, transactions: list[RawTransaction], source: str,
+         origin: str = "") -> list[PlannedItem]:
     """Jeden Umsatz einordnen, ohne etwas zu speichern.
 
     Identische Umsätze am selben Tag (zweimal 2,50 € beim Bäcker) sind erlaubt: verglichen wird die
@@ -64,16 +84,21 @@ def plan(conn: sqlite3.Connection, account_id: int, transactions: list[RawTransa
     end = max(t.booking_date for t in transactions) + timedelta(days=7)
     in_file = Counter(t.fingerprint for t in transactions)
     others: dict[int, list[sqlite3.Row]] = {}
+    fields = "fingerprint, booking_date, amount_cents, counterparty, counterparty_iban, purpose, end_to_end_ref, source, origin"
     for row in conn.execute(
-        "SELECT * FROM transactions WHERE account_id = ? AND source <> ? AND booking_date BETWEEN ? AND ?",
-        (account_id, source, start.isoformat(), end.isoformat()),
+        f"""SELECT id, 0 AS deleted, {fields} FROM transactions
+             WHERE account_id = :account AND booking_date BETWEEN :start AND :end
+            UNION ALL
+            SELECT id, 1, {fields} FROM deleted_fingerprints
+             WHERE account_id = :account AND booking_date BETWEEN :start AND :end""",
+        {"account": account_id, "start": start.isoformat(), "end": end.isoformat()},
     ):
         # Exakte Treffer sind bereits über den Fingerabdruck abgedeckt.
-        if in_file[row["fingerprint"]] == 0:
+        if in_file[row["fingerprint"]] == 0 and _other_source(row, source, origin):
             others.setdefault(row["amount_cents"], []).append(row)
 
     items: list[PlannedItem] = []
-    matched: set[int] = set()
+    matched: set[tuple[int, int]] = set()
     seen = Counter()
     for tx in transactions:
         seen[tx.fingerprint] += 1
@@ -82,7 +107,7 @@ def plan(conn: sqlite3.Connection, account_id: int, transactions: list[RawTransa
             continue
         best: tuple[float, sqlite3.Row] | None = None
         for row in others.get(tx.amount_cents, ()):
-            if row["id"] in matched:
+            if (row["deleted"], row["id"]) in matched:
                 continue
             days = abs((tx.booking_date - date.fromisoformat(row["booking_date"])).days)
             if row["source"] == "manual":
@@ -96,24 +121,26 @@ def plan(conn: sqlite3.Connection, account_id: int, transactions: list[RawTransa
                 value = similarity - days / 10
             if best is None or value > best[0]:
                 best = (value, row)
-        if best:
-            matched.add(best[1]["id"])
-            items.append(PlannedItem(tx, MERGE if best[1]["source"] == "manual" else SIMILAR, best[1]["id"]))
-        else:
+        if best is None:
             items.append(PlannedItem(tx, NEW))
+            continue
+        row = best[1]
+        matched.add((row["deleted"], row["id"]))
+        if row["deleted"]:
+            items.append(PlannedItem(tx, DUPLICATE))
+        else:
+            items.append(PlannedItem(tx, MERGE if row["source"] == "manual" else SIMILAR, row["id"]))
     return items
-
-
 
 
 _COLUMNS = (
     "account_id", "booking_date", "value_date", "amount_cents", "original_amount", "counterparty",
     "counterparty_iban", "counterparty_key", "purpose", "booking_type", "creditor_id", "mandate_ref",
-    "end_to_end_ref", "category_id", "category_source", "source", "import_id", "fingerprint", "created_at",
+    "end_to_end_ref", "category_id", "category_source", "source", "origin", "import_id", "fingerprint", "created_at",
 )
 
 
-def _values(tx: RawTransaction, account_id: int, source: str, import_id: int | None) -> dict:
+def _values(tx: RawTransaction, account_id: int, source: str, import_id: int | None, origin: str = "") -> dict:
     return {
         "account_id": account_id,
         "booking_date": tx.booking_date.isoformat(),
@@ -131,6 +158,7 @@ def _values(tx: RawTransaction, account_id: int, source: str, import_id: int | N
         "category_id": None,
         "category_source": None,
         "source": source,
+        "origin": origin,
         "import_id": import_id,
         "fingerprint": tx.fingerprint,
         "created_at": now_iso(),
@@ -139,9 +167,9 @@ def _values(tx: RawTransaction, account_id: int, source: str, import_id: int | N
 
 def insert_transaction(
     conn: sqlite3.Connection, tx: RawTransaction, account_id: int, source: str, import_id: int | None = None,
-    category_id: int | None = None, categorizer: Categorizer | None = None,
+    category_id: int | None = None, categorizer: Categorizer | None = None, origin: str = "",
 ) -> int:
-    values = _values(tx, account_id, source, import_id)
+    values = _values(tx, account_id, source, import_id, origin)
     if category_id is not None:
         values["category_id"], values["category_source"] = category_id, "manual"
     elif categorizer is not None:
@@ -156,26 +184,31 @@ def ingest(
     conn: sqlite3.Connection, account_id: int, statement: ParsedStatement, source: str, label: str,
     force_new: set[int] | None = None, skip: set[int] | None = None,
 ) -> IngestResult:
-    """Umsätze speichern. `force_new`/`skip` sind Positionen in der Liste, die die Vorschau überstimmen."""
+    """Umsätze speichern. `force_new`/`skip` sind Positionen in der Liste, die die Vorschau überstimmen.
+
+    Was in `skip` steht, wird nie gespeichert. Schon vorhandene Umsätze darf es trotzdem ergänzen.
+    """
     force_new, skip = force_new or set(), skip or set()
-    items = plan(conn, account_id, statement.transactions, source)
+    items = plan(conn, account_id, statement.transactions, source, statement.format)
     import_id = conn.execute(
-        "INSERT INTO imports(account_id, source, label, created_at) VALUES (?, ?, ?, ?)",
-        (account_id, source, label, now_iso()),
+        "INSERT INTO imports(account_id, source, label, iban, card_last4, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (account_id, source, label, statement.iban, statement.card_last4, now_iso()),
     ).lastrowid
+    _adopt_number(conn, account_id, statement, import_id)
     result = IngestResult(import_id=import_id, account_id=account_id)
     categorizer = Categorizer(conn)
 
     for index, item in enumerate(items):
-        if index in skip:
+        if index in skip and item.state in (NEW, MERGE):
             continue
-        if item.state == NEW or index in force_new:
+        if item.state == NEW or (index in force_new and index not in skip):
             result.new_ids.append(
-                insert_transaction(conn, item.tx, account_id, source, import_id, categorizer=categorizer)
+                insert_transaction(conn, item.tx, account_id, source, import_id, categorizer=categorizer,
+                                   origin=statement.format)
             )
             result.new_count += 1
         elif item.state == MERGE:
-            _merge_into_manual(conn, item, source, import_id)
+            _merge_into_manual(conn, item, source, import_id, statement.format)
             result.merged_count += 1
         else:
             if item.state == SIMILAR:
@@ -183,7 +216,8 @@ def ingest(
             result.duplicate_count += 1
 
     if statement.balance_cents is not None and statement.balance_date is not None:
-        ledger.set_anchor(conn, account_id, statement.balance_date, statement.balance_cents, source)
+        ledger.set_anchor(conn, account_id, statement.balance_date, statement.balance_cents, source, import_id,
+                          intraday=statement.balance_intraday or statement.balance_date >= date.today())
     conn.execute(
         "UPDATE imports SET new_count = ?, duplicate_count = ? WHERE id = ?",
         (result.new_count + result.merged_count, result.duplicate_count, import_id),
@@ -192,19 +226,77 @@ def ingest(
     return result
 
 
-def _merge_into_manual(conn: sqlite3.Connection, item: PlannedItem, source: str, import_id: int) -> None:
+def _adopt_number(conn: sqlite3.Connection, account_id: int, statement: ParsedStatement, import_id: int) -> None:
+    """IBAN oder Kartennummer aus der Datei übernehmen, damit das Konto künftig automatisch erkannt wird."""
+    account = conn.execute("SELECT iban, card_last4 FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    for column in ("iban", "card_last4"):
+        number = getattr(statement, column)
+        if number and not account[column] and find_account(conn, statement) is None:
+            conn.execute(f"UPDATE accounts SET {column} = ? WHERE id = ?", (number, account_id))
+            conn.execute("UPDATE imports SET assigned = 1 WHERE id = ?", (import_id,))
+            return
+
+
+def _withdraw_number(conn: sqlite3.Connection, import_id: int) -> None:
+    """Gegenstück zu `_adopt_number`: Die Nummer verschwindet, wenn sie nur von diesem Import stammt."""
+    row = conn.execute("SELECT * FROM imports WHERE id = ?", (import_id,)).fetchone()
+    if row is None or not row["assigned"]:
+        return
+    column = "iban" if row["iban"] else "card_last4"
+    successor = conn.execute(
+        f"SELECT id FROM imports WHERE account_id = ? AND id <> ? AND {column} = ? ORDER BY id LIMIT 1",
+        (row["account_id"], import_id, row[column]),
+    ).fetchone()
+    if successor:
+        conn.execute("UPDATE imports SET assigned = 1 WHERE id = ?", (successor["id"],))
+    else:
+        # Bei abgerufenen Konten hat die Bank die Nummer bestätigt.
+        conn.execute(f"UPDATE accounts SET {column} = '' WHERE id = ? AND {column} = ? AND connection_id IS NULL",
+                     (row["account_id"], row[column]))
+
+
+# Diese Angaben ersetzt eine Bankbuchung, wenn sie zu einem von Hand erfassten Umsatz gehört.
+_KEPT_ON_MERGE = ("account_id", "category_id", "category_source", "created_at")
+_MERGED = tuple(c for c in _COLUMNS if c not in _KEPT_ON_MERGE)
+
+
+def _merge_into_manual(conn: sqlite3.Connection, item: PlannedItem, source: str, import_id: int, origin: str) -> None:
     """Bankdaten übernehmen, eigene Kategorie, Notiz und Aufteilung behalten."""
-    values = _values(item.tx, 0, source, import_id)
-    keep = ("account_id", "category_id", "category_source", "created_at")
-    columns = [c for c in _COLUMNS if c not in keep]
-    row = conn.execute("SELECT counterparty, purpose, note FROM transactions WHERE id = ?", (item.existing_id,)).fetchone()
+    row = conn.execute("SELECT * FROM transactions WHERE id = ?", (item.existing_id,)).fetchone()
+    values = _values(item.tx, row["account_id"], source, import_id, origin)
     if not values["counterparty"]:
-        columns = [c for c in columns if c not in ("counterparty", "counterparty_key")]
+        values |= {c: row[c] for c in ("counterparty", "counterparty_key")}
     note = row["note"] or " ".join(p for p in (row["counterparty"], row["purpose"]) if p)
+    original = {**{c: row[c] for c in _MERGED}, "note": row["note"], "merged_note": note}
     conn.execute(
-        f"UPDATE transactions SET {', '.join(f'{c} = :{c}' for c in columns)}, note = :note WHERE id = :id",
-        {**values, "note": note, "id": item.existing_id},
+        f"UPDATE transactions SET {', '.join(f'{c} = :{c}' for c in _MERGED)}, note = :note, merged_original = :original "
+        "WHERE id = :id",
+        {**values, "note": note, "original": json.dumps(original, ensure_ascii=False), "id": item.existing_id},
     )
+
+
+def _restore_merged(conn: sqlite3.Connection, import_id: int) -> int:
+    """Von Hand erfasste Umsätze wieder so herstellen, wie sie vor dem Import waren."""
+    restored = 0
+    for row in conn.execute(
+        "SELECT id, note, merged_original FROM transactions WHERE import_id = ? AND merged_original IS NOT NULL",
+        (import_id,),
+    ).fetchall():
+        original = json.loads(row["merged_original"])
+        # Eine seit dem Import geänderte Notiz gehört dem Benutzer.
+        note = original["note"] if row["note"] == original["merged_note"] else row["note"]
+        conn.execute(
+            f"UPDATE transactions SET {', '.join(f'{c} = :{c}' for c in _MERGED)}, note = :note, merged_original = NULL "
+            "WHERE id = :id",
+            {**{c: original[c] for c in _MERGED}, "note": note, "id": row["id"]},
+        )
+        restored += 1
+    # Mit älteren Programmversionen ergänzte Einträge: erkennbar daran, dass sie älter sind als der Import.
+    # Die ursprünglichen Texte sind nicht mehr bekannt, der Umsatz selbst bleibt aber erhalten.
+    return restored + conn.execute(
+        "UPDATE transactions SET source = 'manual', origin = '', import_id = NULL "
+        "WHERE import_id = :id AND created_at < (SELECT created_at FROM imports WHERE id = :id)", {"id": import_id},
+    ).rowcount
 
 
 def _enrich(conn: sqlite3.Connection, item: PlannedItem) -> None:
@@ -220,17 +312,16 @@ def _enrich(conn: sqlite3.Connection, item: PlannedItem) -> None:
             )
 
 
-def undo_import(conn: sqlite3.Connection, import_id: int) -> int:
-    count = conn.execute("DELETE FROM transactions WHERE import_id = ?", (import_id,)).rowcount
+def undo_import(conn: sqlite3.Connection, import_id: int) -> UndoResult:
+    """Alles zurücknehmen, was der Import geändert hat: Umsätze, ergänzte Einträge, Kontostand, Kontonummer."""
+    restored = _restore_merged(conn, import_id)
+    deleted = conn.execute("DELETE FROM transactions WHERE import_id = ?", (import_id,)).rowcount
+    conn.execute("DELETE FROM balance_anchors WHERE import_id = ?", (import_id,))
+    _withdraw_number(conn, import_id)
     conn.execute("DELETE FROM imports WHERE id = ?", (import_id,))
-    # Umbuchungen, deren Gegenseite gerade verschwunden ist, neu bewerten.
-    conn.execute(
-        "UPDATE transactions SET category_id = NULL, category_source = NULL "
-        "WHERE category_source = 'transfer' AND transfer_peer_id IS NULL"
-    )
     recategorize(conn)
-    link_transfers(conn)
-    return count
+    release_orphans(conn)
+    return UndoResult(deleted=deleted, restored=restored)
 
 
 def find_account(conn: sqlite3.Connection, statement: ParsedStatement) -> int | None:

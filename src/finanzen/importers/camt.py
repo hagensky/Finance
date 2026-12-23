@@ -33,11 +33,21 @@ def _text(node, *paths: str) -> str:
 
 def _date(node, path: str) -> date | None:
     value = _text(node, f"{path}/Dt", f"{path}/DtTm")
-    return date.fromisoformat(value[:10]) if value else None
+    try:
+        return date.fromisoformat(value[:10]) if value else None
+    except ValueError as exc:
+        raise StatementError(f"Die XML-Datei enthält ein ungültiges Datum: {value[:20]}") from exc
 
 
-def _signed(node, amount_text: str) -> int:
-    cents = to_cents(amount_text)
+def _cents(amount_text: str, where: str) -> int:
+    try:
+        return to_cents(amount_text)
+    except ValueError as exc:
+        raise StatementError(f"In der XML-Datei fehlt ein lesbarer Betrag ({where}).") from exc
+
+
+def _signed(node, amount_text: str, where: str) -> int:
+    cents = _cents(amount_text, where)
     return -cents if _text(node, "CdtDbtInd") == "DBIT" else cents
 
 
@@ -48,12 +58,13 @@ def _entry(entry) -> list[RawTransaction]:
     booking = _date(entry, "BookgDt") or _date(entry, "ValDt")
     if booking is None:
         return []
-    total = _signed(entry, _text(entry, "Amt"))
+    where = f"Buchung vom {booking:%d.%m.%Y}"
+    total = _signed(entry, _text(entry, "Amt"), where)
     incoming = total > 0
     details = entry.findall("NtryDtls/TxDtls")
     amounts = [_text(d, "Amt", "AmtDtls/TxAmt/Amt") for d in details]
     # Sammelbuchungen nur zerlegen, wenn die Einzelbeträge vollständig sind und aufgehen.
-    split = len(details) > 1 and all(amounts) and sum(to_cents(a) for a in amounts) == abs(total)
+    split = len(details) > 1 and all(amounts) and sum(_cents(a, where) for a in amounts) == abs(total)
     if not split:
         details = details[:1] or [None]
 
@@ -61,7 +72,7 @@ def _entry(entry) -> list[RawTransaction]:
     for detail in details:
         amount = total
         if split:
-            cents = to_cents(_text(detail, "Amt", "AmtDtls/TxAmt/Amt"))
+            cents = _cents(_text(detail, "Amt", "AmtDtls/TxAmt/Amt"), where)
             amount = cents if incoming else -cents
         tx = RawTransaction(
             booking_date=booking,
@@ -103,10 +114,12 @@ def parse_bytes(data: bytes) -> ParsedStatement:
         for entry in report.findall("Ntry"):
             statement.transactions.extend(_entry(entry))
         for balance in report.findall("Bal"):
-            if _text(balance, "Tp/CdOrPrtry/Cd") in ("CLBD", "ITBD"):
+            kind = _text(balance, "Tp/CdOrPrtry/Cd")
+            if kind in ("CLBD", "ITBD"):
                 day = _date(balance, "Dt")
                 if day and (statement.balance_date is None or day >= statement.balance_date):
                     statement.balance_date = day
-                    statement.balance_cents = _signed(balance, _text(balance, "Amt"))
+                    statement.balance_intraday = kind == "ITBD"
+                    statement.balance_cents = _signed(balance, _text(balance, "Amt"), f"Kontostand vom {day:%d.%m.%Y}")
     statement.account_name = f"{statement.institution or 'Konto'} …{statement.iban[-4:]}" if statement.iban else ""
     return statement

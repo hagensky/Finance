@@ -55,7 +55,7 @@ function CategoryForm({ category, onClose, onSaved }) {
   if (removing) {
     return html`<${Modal} title=${`„${category.name}“ löschen`} onClose=${onClose} onSubmit=${submit} footer=${html`<button type="button" onClick=${() => setRemoving(false)}>Zurück</button><button class="danger" disabled=${busy}>Löschen</button>`}>
       ${hasChildren && html`<${Notice} kind="warning">Die Unterkategorien werden mit gelöscht, ihre Umsätze sind danach ohne Kategorie.<//>`}
-      <${Field} label=${`Wohin mit ${count(category.transaction_count, "Umsatz", "Umsätzen")}?`}><${CategorySelect} empty="Ohne Kategorie lassen" value=${values.move_to} onChange=${(v) => patch({ move_to: v })} /><//><${FormError} error=${error} /><//>`;
+      <${Field} label=${`Wohin mit ${count(category.transaction_count, "Umsatz", "Umsätzen")}?`}><${CategorySelect} empty="Ohne Kategorie lassen" filter=${(c) => c.id !== category.id && c.parent_id !== category.id} value=${values.move_to} onChange=${(v) => patch({ move_to: v })} /><//><${FormError} error=${error} /><//>`;
   }
   return html`<${Modal} title=${exists ? "Kategorie bearbeiten" : "Kategorie anlegen"} onClose=${onClose} onSubmit=${submit} footer=${html`
       ${exists && html`<button type="button" class="quiet left" onClick=${() => setRemoving(true)}>Löschen</button>`}<button type="button" onClick=${onClose}>Abbrechen</button><button class="primary" disabled=${busy}>Speichern</button>`}>

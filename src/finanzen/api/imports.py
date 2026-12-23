@@ -28,9 +28,11 @@ def _mapping(raw: str) -> generic_csv.CsvMapping | None:
     if not raw:
         return None
     try:
-        return generic_csv.CsvMapping(**json.loads(raw))
+        mapping = generic_csv.CsvMapping(**json.loads(raw))
+        mapping.check()
     except (TypeError, ValueError) as exc:
         raise HTTPException(422, "Die Spaltenzuordnung ist ungültig.") from exc
+    return mapping
 
 
 def _parse(conn, data: bytes, filename: str, mapping: generic_csv.CsvMapping | None
@@ -47,26 +49,24 @@ def _parse(conn, data: bytes, filename: str, mapping: generic_csv.CsvMapping | N
                                  (generic_csv.header_key(text, mapping),)).fetchone()
             if saved:
                 mapping = generic_csv.CsvMapping(**{**json.loads(saved["mapping"]), "header_row": mapping.header_row})
-        if not mapping.usable:
-            return None, mapping
-        return generic_csv.parse(text, mapping), mapping
+        return (generic_csv.parse(text, mapping) if mapping.usable else None), mapping
     except StatementError as exc:
         raise HTTPException(422, str(exc)) from exc
-    except (IndexError, UnicodeDecodeError) as exc:
-        raise HTTPException(422, "Die Datei passt nicht zur gewählten Spaltenzuordnung.") from exc
 
 
 @router.get("")
 def list_imports(conn: Db) -> list[dict]:
     return db.rows(conn.execute(
-        """SELECT i.*, a.name AS account_name, (SELECT COUNT(*) FROM transactions t WHERE t.import_id = i.id) AS current_count
+        """SELECT i.id, i.account_id, i.source, i.label, i.new_count, i.duplicate_count, i.created_at, a.name AS account_name,
+                  (SELECT COUNT(*) FROM transactions t WHERE t.import_id = i.id) AS current_count,
+                  EXISTS (SELECT 1 FROM balance_anchors b WHERE b.import_id = i.id) AS has_balance
              FROM imports i LEFT JOIN accounts a ON a.id = i.account_id ORDER BY i.id DESC LIMIT 100"""))
 
 
 @router.post("/preview")
 def preview(conn: Db, file: Annotated[UploadFile, File()], account_id: Annotated[int | None, Form()] = None,
-            mapping: Annotated[str, Form()] = "") -> dict:
-    """Datei auswerten, ohne etwas zu speichern."""
+            mapping: Annotated[str, Form()] = "", new_account: Annotated[bool, Form()] = False) -> dict:
+    """Datei auswerten, ohne etwas zu speichern. `new_account`: nicht mit einem bekannten Konto vergleichen."""
     data = _read(file)
     statement, used_mapping = _parse(conn, data, file.filename or "", _mapping(mapping))
     result: dict = {"format": statement.format if statement else "CSV", "mapping": None, "table": None, "items": []}
@@ -75,9 +75,11 @@ def preview(conn: Db, file: Annotated[UploadFile, File()], account_id: Annotated
         result["table"] = generic_csv.table_preview(decode(data), used_mapping)
     if statement is None:
         return result
-    if account_id is None:
+    if new_account:
+        account_id = None
+    elif account_id is None:
         account_id = ingest.find_account(conn, statement)
-    items = (ingest.plan(conn, account_id, statement.transactions, "csv") if account_id
+    items = (ingest.plan(conn, account_id, statement.transactions, "csv", statement.format) if account_id
              else [ingest.PlannedItem(t, ingest.NEW) for t in statement.transactions])
     result.update(
         account_id=account_id,
@@ -115,13 +117,12 @@ def commit(conn: Db, config: Cfg, file: Annotated[UploadFile, File()], account_i
         # Ohne ausdrücklichen Wunsch nach einem neuen Konto nie ein bekanntes Konto doppelt anlegen.
         account_id = ingest.find_account(conn, statement)
     if account_id is None:
+        if ingest.find_account(conn, statement) is not None:
+            # Ausdrücklich ein zweites Konto zur selben Nummer: Erkannt wird weiterhin nur das erste.
+            statement.iban = statement.card_last4 = ""
         account_id = ingest.create_account(conn, statement, account_name or None)
     else:
         require(conn, "accounts", account_id, "Konto")
-        # Konto künftig automatisch wiedererkennen.
-        conn.execute("UPDATE accounts SET iban = CASE WHEN iban = '' THEN ? ELSE iban END, "
-                     "card_last4 = CASE WHEN card_last4 = '' THEN ? ELSE card_last4 END WHERE id = ?",
-                     (statement.iban, statement.card_last4, account_id))
     outcome = ingest.ingest(conn, account_id, statement, "csv", clean(file.filename) or statement.format,
                             force_new=forced, skip=skipped)
     if used_mapping:
@@ -139,6 +140,6 @@ def commit(conn: Db, config: Cfg, file: Annotated[UploadFile, File()], account_i
 def undo(import_id: int, conn: Db, config: Cfg) -> dict:
     require(conn, "imports", import_id, "Import")
     create_backup(config.db_path, config.backup_dir, "vor-ruecknahme")
-    count = ingest.undo_import(conn, import_id)
+    result = ingest.undo_import(conn, import_id)
     recurring.refresh(conn)
-    return {"deleted": count}
+    return {"deleted": result.deleted, "restored": result.restored}

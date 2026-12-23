@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..services import ledger
-from ..services.transfers import link_transfers
+from ..services.transfers import link_transfers, release_orphans
 from ..textnorm import normalize_iban
 from .deps import Db, require, update_row
 
@@ -104,6 +104,7 @@ def update_account(account_id: int, body: AccountPatch, conn: Db) -> dict:
 def delete_account(account_id: int, conn: Db) -> dict:
     require(conn, "accounts", account_id, "Konto")
     conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+    release_orphans(conn)
     return {"ok": True}
 
 
@@ -120,11 +121,14 @@ def set_balance(account_id: int, body: BalanceIn, conn: Db) -> dict:
 def list_anchors(account_id: int, conn: Db) -> list[dict]:
     require(conn, "accounts", account_id, "Konto")
     return db.rows(conn.execute(
-        "SELECT id, date, amount_cents, source FROM balance_anchors WHERE account_id = ? ORDER BY date DESC LIMIT 60",
+        "SELECT id, date, amount_cents, source FROM current_anchors WHERE account_id = ? ORDER BY date DESC LIMIT 60",
         (account_id,)))
 
 
 @router.delete("/{account_id}/anchors/{anchor_id}")
 def delete_anchor(account_id: int, anchor_id: int, conn: Db) -> dict:
-    conn.execute("DELETE FROM balance_anchors WHERE id = ? AND account_id = ?", (anchor_id, account_id))
+    # Auch verdrängte Meldungen desselben Tages entfernen, sonst käme eine davon wieder zum Vorschein.
+    conn.execute("DELETE FROM balance_anchors WHERE account_id = :account AND date = "
+                 "(SELECT date FROM balance_anchors WHERE id = :id AND account_id = :account)",
+                 {"account": account_id, "id": anchor_id})
     return {"ok": True}

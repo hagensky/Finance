@@ -47,15 +47,15 @@ export function Contracts() {
       ${table(by("suggested"), (c) => html`<button class="small" onClick=${() => status(c, "active", `„${c.name}“ bestätigt.`)}><${Icon} name="check" />Bestätigen</button>${" "}<button class="quiet small" onClick=${() => status(c, "ignored", `„${c.name}“ zählt nicht als Vertrag.`)}>Kein Vertrag</button>`)}</section>`}
     <section class="card" aria-busy=${loading}><header class="card-head"><h2>Laufend</h2></header>
       ${by("active").length ? table(by("active"), edit) : html`<p class="empty">Noch keine bestätigten Verträge.</p>`}</section>
-    ${by("ended").length > 0 && html`<section class="card"><header class="card-head"><div><h2>Beendet</h2><p>Hier kam länger keine Zahlung mehr.</p></div></header>${table(by("ended"), (c) => html`<button class="quiet small" onClick=${() => remove(c)}>Löschen</button>`)}</section>`}
+    ${by("ended").length > 0 && html`<section class="card"><header class="card-head"><div><h2>Beendet</h2><p>Von dir beendet, abgelaufen oder länger ohne Zahlung. Kommt wieder eine Zahlung, gilt der Vertrag als laufend.</p></div></header>${table(by("ended"), (c) => html`${c.ended_on && html`<button class="small" onClick=${() => status(c, "active", `„${c.name}“ läuft weiter.`)}>Läuft weiter</button>${" "}`}<button class="quiet small" onClick=${() => remove(c)}>Löschen</button>`)}</section>`}
     ${by("ignored").length > 0 && html`<details class="card"><summary>${count(by("ignored").length, "ausgeblendeter Vorschlag", "ausgeblendete Vorschläge")}</summary>${table(by("ignored"), (c) => html`<button class="small" onClick=${() => status(c, "active", `„${c.name}“ ist jetzt ein Vertrag.`)}>Doch ein Vertrag</button>`)}</details>`}
-    ${editing && html`<${ContractForm} contract=${editing.id ? editing : null} onClose=${() => setEditing(null)} onSaved=${reload} onRemove=${remove} />`}`;
+    ${editing && html`<${ContractForm} contract=${editing.id ? editing : null} others=${by("active")} onClose=${() => setEditing(null)} onSaved=${reload} onRemove=${remove} />`}`;
 }
 
 export const contractName = (c) => (c.counter_account_name ? `Umbuchung auf ${c.counter_account_name}` : c.name);
 
 /** Vertrag oder (once) einmalige geplante Zahlung anlegen und bearbeiten. */
-export function ContractForm({ contract, once, onClose, onSaved, onRemove }) {
+export function ContractForm({ contract, once, others = [], onClose, onSaved, onRemove }) {
   const detected = contract?.source === "detected";
   const { values, field, patch } = useForm({
     name: "", account_id: "", category_id: "", amount_cents: null, interval: once ? "once" : "monthly", anchor_date: addDays(today(), 1), end_date: "", match_text: "", cancel_by: "", note: "", ...contract,
@@ -72,6 +72,8 @@ export function ContractForm({ contract, once, onClose, onSaved, onRemove }) {
     await onSaved();
     onClose();
   });
+  const near = (c) => c.amount_cents > 0 === values.amount_cents > 0 && Math.abs(c.amount_cents - values.amount_cents) <= Math.abs(values.amount_cents) * 0.05;
+  const twin = !contract && !once && !values.match_text && values.amount_cents && others.find((c) => c.interval === values.interval && near(c) && (!values.account_id || !c.account_id || c.account_id === Number(values.account_id)));
   const title = once ? "Zahlung einplanen" : contract ? "Vertrag bearbeiten" : "Vertrag anlegen";
   return html`<${Modal} title=${title} onClose=${onClose} onSubmit=${submit} footer=${html`
       ${contract && html`<button type="button" class="quiet left" onClick=${() => { onClose(); onRemove(contract); }}>Löschen</button>`}
@@ -86,9 +88,10 @@ export function ContractForm({ contract, once, onClose, onSaved, onRemove }) {
       <${Field} label="Kategorie"><${CategorySelect} value=${values.category_id} onChange=${(v) => patch({ category_id: v })} /><//>
       ${!once && html`<${Field} label="Läuft bis" hint="Leer lassen, wenn unbefristet."><input type="date" ...${field("end_date")} /><//>
         <${Field} label="Kündbar bis" hint="Erinnerung auf der Übersicht, 45 Tage vorher."><input type="date" ...${field("cancel_by")} /><//>`}
-      ${!detected && !once && html`<${Field} label="Umsätze erkennen an" class="full" hint="Text aus Empfänger oder Verwendungszweck. Passende Umsätze werden dem Vertrag zugeordnet."><input maxlength="100" ...${field("match_text")} /><//>`}
+      ${!detected && !once && html`<${Field} label="Umsätze erkennen an" class="full" hint="Text aus Empfänger oder Verwendungszweck. Ohne Angabe zählen Name, Betrag und Termin."><input maxlength="100" ...${field("match_text")} /><//>`}
       <${Field} label="Notiz" class="full"><input ...${field("note")} /><//>
     </div>
+    ${twin && html`<${Notice} kind="warning">„${contractName(twin)}“ läuft schon mit ähnlichem Betrag. Ist das derselbe Vertrag, trage unter „Umsätze erkennen an“ den Empfänger ein, dann ersetzt dieser hier den anderen. Sonst zählt der Forecast beide.<//>`}
     ${detected && html`<p class="hint">Termine und Betrag stammen aus deinen Umsätzen. Änderst du Betrag, Turnus oder Kategorie, bleibt dein Wert bestehen.</p>`}
     <${FormError} error=${error} /><//>`;
 }

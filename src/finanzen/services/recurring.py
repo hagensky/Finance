@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import median
 
@@ -103,12 +104,33 @@ def _analyse(group: list[sqlite3.Row], from_split: bool = False) -> dict | None:
         anchor = last
     else:
         # Üblicher Buchungstag statt des letzten, der wegen Wochenenden wandern kann.
-        usual = round(median(d.day for d in days[-6:])) if interval == "monthly" else last.day
+        usual = _usual_day(days[-6:]) if interval == "monthly" else last.day
         anchor = min(
             (add_months(last, shift, usual) for shift in (-1, 0, 1)), key=lambda d: abs((d - last).days)
         )
+        if anchor.day != usual:
+            # Aus dem 31. würde in einem kurzen Monat dauerhaft der 30. Der Monat davor ist lang genug.
+            anchor = add_months(anchor, -1, usual)
     return {"interval": interval, "amount_cents": recent, "variable_amount": int(not fixed),
             "anchor_date": anchor.isoformat(), "last_seen": last.isoformat()}
+
+
+def _usual_day(days: list[date]) -> int:
+    """Üblicher Tag im Monat (31 = Monatsletzter).
+
+    Zahlungen zum Monatsende rutschen an Wochenenden in den nächsten Monat. Der 31. und der 1. liegen dann
+    einen Tag auseinander, nicht dreißig. Gesucht ist deshalb der Tag, von dem alle am wenigsten abweichen.
+    """
+    if not (any(d.day <= 5 for d in days) and any(d.day >= 25 for d in days)):
+        return round(median(d.day for d in days))
+
+    def deviation(usual: int) -> int:
+        shifts = [min(((d - add_months(d, month, usual)).days for month in (-1, 0, 1)), key=abs) for d in days]
+        # Verschoben wird immer in dieselbe Richtung, also nie mal nach vorn und mal nach hinten.
+        mixed = min(sum(s > 0 for s in shifts), sum(s < 0 for s in shifts))
+        return sum(map(abs, shifts)) + 2 * mixed
+
+    return min(range(1, 32), key=deviation)
 
 
 def _group_key(tx: sqlite3.Row) -> str | None:
@@ -121,16 +143,28 @@ def _group_key(tx: sqlite3.Row) -> str | None:
         identity = tx["counterparty_key"]
     else:
         return None
-    return f"{tx['account_id']}|{direction}|{identity}"
+    return f"{tx['account_id']}|{direction}|{identity.replace('#', '')}"  # „#“ trennt die laufende Nummer ab
+
+
+@dataclass
+class _Candidate:
+    """Aus den Umsätzen erkannter Vertrag, noch ohne Bezug zu einem gespeicherten."""
+
+    key: str  # Konto, Richtung und Gegenseite; mehrere Verträge beim selben Anbieter teilen sich den Schlüssel
+    members: list[sqlite3.Row]
+    info: dict
 
 
 def refresh(conn: sqlite3.Connection, today: date | None = None) -> dict:
     """Verträge neu erkennen und Umsätze zuordnen. Vom Benutzer bestätigte Angaben bleiben erhalten."""
     today = today or date.today()
-    conn.execute(
-        "UPDATE transactions SET recurring_id = NULL WHERE recurring_id IN (SELECT id FROM recurring WHERE source = 'detected')"
-    )
-    _link_manual(conn)
+    previous = {r["id"]: r["recurring_id"] for r in conn.execute(
+        "SELECT id, recurring_id FROM transactions WHERE recurring_id IS NOT NULL")}
+    conn.execute("UPDATE transactions SET recurring_id = NULL WHERE recurring_id IS NOT NULL")
+    conn.execute("UPDATE recurring SET last_seen = NULL WHERE source = 'manual'")
+    existing = {r["id"]: r for r in conn.execute("SELECT * FROM recurring WHERE source = 'detected'")}
+    confirmed = {i for i, row in existing.items() if row["status"] == "active"}
+    open_manual = _link_manual(conn, {tx_id for tx_id, i in previous.items() if i in confirmed})
 
     since = (today - timedelta(days=3 * 366)).isoformat()
     groups: dict[str, list[sqlite3.Row]] = defaultdict(list)
@@ -146,22 +180,101 @@ def refresh(conn: sqlite3.Connection, today: date | None = None) -> dict:
         key = _group_key(tx)
         if key:
             groups[key].append(tx)
+    candidates = [_Candidate(key, members, info) for key, group in groups.items() for members, info in _contracts_in(group)]
 
-    existing = {r["key"]: r for r in conn.execute("SELECT * FROM recurring WHERE key IS NOT NULL")}
-    found: set[str] = set()
+    known = _match_known(candidates, list(existing.values()), previous)
+    keys = {r["key"] for r in existing.values()}
+    found: set[int] = set()
     created = 0
-    for key, group in groups.items():
-        for number, candidate in enumerate(_contracts_in(group)):
-            members, info = candidate
-            full_key = key if number == 0 else f"{key}#{number}"
-            found.add(full_key)
-            created += _store(conn, full_key, members, info, existing.get(full_key), today)
+    for index, candidate in enumerate(candidates):
+        current = existing.get(known.get(index))
+        if current is None or current["status"] != "active":
+            manual = next((m for m in open_manual if _is_same_contract(m, candidate)), None)
+            if manual:
+                open_manual.remove(manual)
+                _assign(conn, manual["id"], candidate.members)
+                continue
+        key = current["key"] if current else None
+        if key is None or key.split("#")[0] != candidate.key:
+            key = _free_key(candidate.key, keys)
+            keys.add(key)
+        recurring_id, is_new = _store(conn, key, candidate, current, today)
+        found.add(recurring_id)
+        created += is_new
 
-    # Nicht mehr erkannte Vorschläge verschwinden; bestätigte Verträge bleiben stehen.
-    for key, row in existing.items():
-        if key not in found and row["status"] == "suggested":
-            conn.execute("DELETE FROM recurring WHERE id = ?", (row["id"],))
+    # Kommt nach dem Beenden doch wieder eine Zahlung, läuft auch ein selbst angelegter Vertrag weiter.
+    conn.execute("UPDATE recurring SET status = 'active', ended_on = NULL "
+                 "WHERE source = 'manual' AND status = 'ended' AND last_seen > ended_on")
+    # Nicht mehr erkannte Vorschläge verschwinden; bestätigte Verträge bleiben stehen, außer ein selbst
+    # angelegter hat ihre Umsätze übernommen. Sonst zählten im Forecast beide.
+    taken_over = {previous.get(r["id"]) for r in conn.execute(
+        "SELECT id FROM transactions WHERE recurring_id IN (SELECT id FROM recurring WHERE source = 'manual')")}
+    for recurring_id, row in existing.items():
+        if recurring_id in found:
+            continue
+        if row["status"] == "suggested":
+            conn.execute("DELETE FROM recurring WHERE id = ?", (recurring_id,))
+        elif row["status"] == "active" and recurring_id in taken_over:
+            conn.execute("UPDATE recurring SET status = 'ended' WHERE id = ?", (recurring_id,))
     return {"created": created, "total": len(found)}
+
+
+def _match_known(candidates: list[_Candidate], existing: list[sqlite3.Row], previous: dict[int, int]) -> dict[int, int]:
+    """Erkannte Verträge den gespeicherten zuordnen: Position des Kandidaten → ID.
+
+    Entscheidend sind die gemeinsamen Umsätze, dann der Betrag. Die Reihenfolge zählt nicht, denn sie ändert
+    sich, sobald beim selben Anbieter ein Vertrag dazukommt.
+    """
+    by_key: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for row in existing:
+        by_key[row["key"].split("#")[0]].append(row)
+    by_id = {row["id"]: row for row in existing}
+    pairs = []
+    for index, candidate in enumerate(candidates):
+        shared = Counter(previous[t["id"]] for t in candidate.members if previous.get(t["id"]) in by_id)
+        for recurring_id in {row["id"] for row in by_key[candidate.key]} | set(shared):
+            before, now = abs(by_id[recurring_id]["amount_cents"]), abs(candidate.info["amount_cents"])
+            difference = abs(before - now) / max(before, now, 1)
+            # Ohne gemeinsame Umsätze (etwa bei ausgeblendeten Vorschlägen) muss der Betrag ungefähr passen.
+            if shared[recurring_id] or difference <= 0.35:
+                pairs.append((-shared[recurring_id], difference, index, recurring_id))
+    result: dict[int, int] = {}
+    for _, _, index, recurring_id in sorted(pairs):
+        if index not in result and recurring_id not in result.values():
+            result[index] = recurring_id
+    return result
+
+
+def _free_key(base: str, taken: set[str]) -> str:
+    if base not in taken:
+        return base
+    number = 1
+    while f"{base}#{number}" in taken:
+        number += 1
+    return f"{base}#{number}"
+
+
+def _is_same_contract(manual: sqlite3.Row, candidate: _Candidate) -> bool:
+    """Beschreibt ein selbst angelegter Vertrag diese Zahlungen? Turnus, Betrag, Konto und Termin müssen passen."""
+    info = candidate.info
+    if manual["interval"] != info["interval"] or not _similar_amount(manual["amount_cents"], info["amount_cents"]):
+        return False
+    if manual["account_id"] not in (None, candidate.members[-1]["account_id"]):
+        return False
+    tolerance = timedelta(days=_PATTERNS[info["interval"]][1])
+    day = date.fromisoformat(info["anchor_date"])
+    anchor = date.fromisoformat(manual["anchor_date"])
+    return any(True for _ in occurrences(anchor, manual["interval"], day - tolerance, day + tolerance))
+
+
+def _similar_amount(a: int, b: int) -> bool:
+    return (a > 0) == (b > 0) and abs(a - b) <= abs(a) * 0.05
+
+
+def _assign(conn: sqlite3.Connection, recurring_id: int, members: list[sqlite3.Row]) -> None:
+    conn.executemany("UPDATE transactions SET recurring_id = ? WHERE id = ?", [(recurring_id, t["id"]) for t in members])
+    conn.execute("UPDATE recurring SET last_seen = ? WHERE id = ?",
+                 (max(t["booking_date"] for t in members), recurring_id))
 
 
 def _contracts_in(group: list[sqlite3.Row]) -> list[tuple[list[sqlite3.Row], dict]]:
@@ -183,77 +296,91 @@ def _is_over(last_seen: str, interval: str, today: date) -> bool:
     return (today - date.fromisoformat(last_seen)).days > overdue_after
 
 
-def _store(conn: sqlite3.Connection, key: str, members: list[sqlite3.Row], info: dict,
-           current: sqlite3.Row | None, today: date) -> int:
+def _status(current: sqlite3.Row, last_seen: str, over: bool) -> tuple[str, str | None]:
+    """(Status, von Hand beendet am) nach neuen Umsätzen."""
+    status, ended_on = current["status"], current["ended_on"]
+    if status == "ended" and ended_on and last_seen <= ended_on:
+        return status, ended_on  # Von Hand beendet, seither kam keine Zahlung mehr.
+    if status == "ended" and not over:
+        return "active", None
+    if status in ("active", "suggested") and over:
+        return "ended", None
+    return status, ended_on
+
+
+def _store(conn: sqlite3.Connection, key: str, candidate: _Candidate, current: sqlite3.Row | None,
+           today: date) -> tuple[int | None, int]:
+    """Vertrag anlegen oder aktualisieren. Liefert (ID, 1 falls neu)."""
+    members, info = candidate.members, candidate.info
     latest = members[-1]
     over = _is_over(info["last_seen"], info["interval"], today)
     categories = Counter(t["category_id"] for t in members if t["category_id"])
     category_id = categories.most_common(1)[0][0] if categories else None
     peers = Counter(t["peer_account_id"] for t in members if t["peer_account_id"])
     counter_account = peers.most_common(1)[0][0] if peers else None
-    created = 0
     if current is None:
         if over:
-            return 0  # Längst Beendetes nicht mehr vorschlagen.
+            return None, 0  # Längst Beendetes nicht mehr vorschlagen.
         recurring_id = conn.execute(
             """INSERT INTO recurring(key, name, account_id, counter_account_id, category_id, amount_cents,
-                   variable_amount, interval, anchor_date, last_seen, status, source, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'suggested', 'detected', ?)""",
+                   variable_amount, interval, anchor_date, status, source, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'suggested', 'detected', ?)""",
             (key, latest["counterparty"] or latest["purpose"][:60] or "Unbenannt", latest["account_id"],
              counter_account, category_id, info["amount_cents"], info["variable_amount"], info["interval"],
-             info["anchor_date"], info["last_seen"], now_iso()),
+             info["anchor_date"], now_iso()),
         ).lastrowid
-        created = 1
     else:
         recurring_id = current["id"]
-        status = current["status"]
-        if status in ("active", "suggested") and over:
-            status = "ended"
-        elif status == "ended" and not over:
-            status = "active"
+        status, ended_on = _status(current, info["last_seen"], over)
         conn.execute(
-            """UPDATE recurring SET counter_account_id = ?,
+            """UPDATE recurring SET key = ?, counter_account_id = ?,
                       interval = CASE WHEN amount_locked = 1 THEN interval ELSE ? END, anchor_date = ?, last_seen = ?,
-                      variable_amount = ?, status = ?,
+                      variable_amount = ?, status = ?, ended_on = ?,
                       category_id = CASE WHEN amount_locked = 1 THEN category_id ELSE COALESCE(?, category_id) END,
                       amount_cents = CASE WHEN amount_locked = 1 THEN amount_cents ELSE ? END
                 WHERE id = ?""",
-            (counter_account, info["interval"], info["anchor_date"], info["last_seen"], info["variable_amount"],
-             status, category_id, info["amount_cents"], recurring_id),
+            (key, counter_account, info["interval"], info["anchor_date"], info["last_seen"], info["variable_amount"],
+             status, ended_on, category_id, info["amount_cents"], recurring_id),
         )
         if current["status"] == "ignored":
-            return 0  # Umsätze ignorierter Vorschläge zählen als normale, variable Ausgaben.
-    conn.executemany(
-        "UPDATE transactions SET recurring_id = ? WHERE id = ?", [(recurring_id, t["id"]) for t in members]
-    )
-    return created
+            return recurring_id, 0  # Umsätze ignorierter Vorschläge zählen als normale, variable Ausgaben.
+    _assign(conn, recurring_id, members)
+    return recurring_id, int(current is None)
 
 
-def _link_manual(conn: sqlite3.Connection) -> None:
-    """Umsätze zu selbst angelegten Verträgen über den Erkennungstext finden."""
-    manual = conn.execute(
-        "SELECT * FROM recurring WHERE source = 'manual' AND match_text <> '' AND status <> 'ignored'"
-    ).fetchall()
-    for contract in manual:
+def _link_manual(conn: sqlite3.Connection, confirmed: set[int]) -> list[sqlite3.Row]:
+    """Umsätze zu selbst angelegten Verträgen finden: über den Erkennungstext, sonst über Name und Betrag.
+
+    `confirmed`: Umsätze bestätigter Verträge. Name und Betrag allein genügen nicht, um sie dort wegzunehmen.
+    Liefert die Verträge ohne Erkennungstext, zu denen es so noch keine Umsätze gibt.
+    """
+    unmatched = []
+    for contract in conn.execute(
+        "SELECT * FROM recurring WHERE source = 'manual' AND status <> 'ignored' ORDER BY id"
+    ).fetchall():
         needle = normalize(contract["match_text"])
-        if not needle:
+        if not needle and contract["interval"] == "once":
             continue
-        conn.execute("UPDATE transactions SET recurring_id = NULL WHERE recurring_id = ?", (contract["id"],))
-        query = "SELECT id, booking_date, counterparty, purpose FROM transactions WHERE recurring_id IS NULL AND "
+        words = [w for w in normalize(contract["name"]).split() if len(w) >= 4]
+        query = "SELECT id, booking_date, amount_cents, counterparty, purpose FROM transactions WHERE recurring_id IS NULL AND "
         query += "amount_cents > 0" if contract["amount_cents"] > 0 else "amount_cents < 0"
         parameters: tuple = ()
         if contract["account_id"]:
             query += " AND account_id = ?"
             parameters = (contract["account_id"],)
-        hits = [
-            t for t in conn.execute(query, parameters).fetchall()
-            if needle in normalize(f"{t['counterparty']} {t['purpose']}")
-        ]
-        conn.executemany(
-            "UPDATE transactions SET recurring_id = ? WHERE id = ?", [(contract["id"], t["id"]) for t in hits]
-        )
-        last = max((t["booking_date"] for t in hits), default=None)
-        conn.execute("UPDATE recurring SET last_seen = ? WHERE id = ?", (last, contract["id"]))
+
+        def belongs(tx: sqlite3.Row, contract=contract, needle=needle, words=words) -> bool:
+            text = normalize(f"{tx['counterparty']} {tx['purpose']}")
+            if needle:
+                return needle in text
+            return tx["id"] not in confirmed and _similar_amount(contract["amount_cents"], tx["amount_cents"]) and any(w in text for w in words)
+
+        hits = [t for t in conn.execute(query, parameters).fetchall() if belongs(t)]
+        if hits:
+            _assign(conn, contract["id"], hits)
+        elif not needle:
+            unmatched.append(contract)
+    return unmatched
 
 
 def upcoming(contract: dict | sqlite3.Row, today: date, end: date) -> list[date]:
@@ -294,6 +421,8 @@ def list_contracts(conn: sqlite3.Connection, today: date | None = None) -> list[
         history[tx["recurring_id"]].append(dict(tx))
     paying = {(c["account_id"], c["counter_account_id"]) for c in contracts if c["amount_cents"] < 0}
     for contract in contracts:
+        if contract["end_date"] and contract["end_date"] < today.isoformat() and contract["status"] in ("active", "suggested"):
+            contract["status"] = "ended"
         payments = history.get(contract["id"], [])
         contract["payment_count"] = len(payments)
         # Umbuchungen zwischen eigenen Konten gibt es zweimal. Die empfangende Seite blendet die Oberfläche aus.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -57,6 +56,13 @@ class CsvMapping:
     def as_dict(self) -> dict:
         return asdict(self)
 
+    def check(self) -> None:
+        """Von außen gelieferte Zuordnung prüfen, wirft ValueError."""
+        positions = {k: v for k, v in asdict(self).items() if k not in ("delimiter", "invert_sign")}
+        if self.delimiter not in DELIMITERS or positions["header_row"] is None or any(
+                v is not None and (type(v) is not int or v < 0) for v in positions.values()):
+            raise ValueError("Ungültige Spaltenzuordnung")
+
 
 def sniff(text: str) -> tuple[str, int]:
     """Trennzeichen und Kopfzeile: die erste Zeile mit der im Rest der Datei üblichen Spaltenzahl."""
@@ -64,7 +70,7 @@ def sniff(text: str) -> tuple[str, int]:
     for delimiter in DELIMITERS:
         try:
             rows = read_csv(text, delimiter)
-        except csv.Error:
+        except StatementError:
             continue
         widths = Counter(len(r) for r in rows if len(r) > 1 and any(r))
         if not widths:
@@ -72,7 +78,9 @@ def sniff(text: str) -> tuple[str, int]:
         width, count = max(widths.items(), key=lambda item: (item[1], item[0]))
         if width < 2:
             continue
-        header = next(i for i, r in enumerate(rows) if len(r) == width and sum(bool(c) for c in r) >= 2)
+        header = next((i for i, r in enumerate(rows) if len(r) == width and sum(bool(c) for c in r) >= 2), None)
+        if header is None:
+            continue
         score = count * min(width, 12)
         if best is None or score > best[0]:
             best = (score, delimiter, header)
@@ -100,29 +108,35 @@ def guess_mapping(text: str) -> CsvMapping:
     return mapping
 
 
+def _table(text: str, mapping: CsvMapping) -> list[list[str]]:
+    """Kopfzeile und alle Zeilen darunter."""
+    rows = read_csv(text, mapping.delimiter)[mapping.header_row:]
+    if not rows:
+        raise StatementError("Die Datei passt nicht zur gewählten Spaltenzuordnung.")
+    return rows
+
+
 def header_key(text: str, mapping: CsvMapping) -> str:
     """Wiedererkennung desselben Exportformats für gespeicherte Zuordnungen."""
-    header = read_csv(text, mapping.delimiter)[mapping.header_row]
-    return "|".join(normalize(c) for c in header)
+    return "|".join(normalize(c) for c in _table(text, mapping)[0])
 
 
 def table_preview(text: str, mapping: CsvMapping, limit: int = 6) -> dict:
-    rows = read_csv(text, mapping.delimiter)
-    body = [r for r in rows[mapping.header_row + 1:] if any(r)]
-    return {"header": rows[mapping.header_row], "rows": body[:limit]}
+    header, *body = _table(text, mapping)
+    return {"header": header, "rows": [r for r in body if any(r)][:limit]}
 
 
 def parse(text: str, mapping: CsvMapping) -> ParsedStatement:
     if not mapping.usable:
         raise StatementError("Bitte mindestens die Spalten für Datum und Betrag zuordnen.")
-    rows = read_csv(text, mapping.delimiter)
+    _, *body = _table(text, mapping)
     statement = ParsedStatement(format="CSV", account_type="other")
     unreadable: list[int] = []
 
     def cell(row: list[str], position: int | None) -> str:
         return row[position] if position is not None and position < len(row) else ""
 
-    for line, row in enumerate(rows[mapping.header_row + 1:], start=mapping.header_row + 2):
+    for line, row in enumerate(body, start=mapping.header_row + 2):
         if not any(row):
             continue
         try:

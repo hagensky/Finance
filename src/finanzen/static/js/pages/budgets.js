@@ -1,28 +1,30 @@
 import { api } from "../api.js";
 import { CategorySelect, Field, FormError, Icon, Modal, MoneyInput, Notice, PageHead, Spinner, toast, useStore } from "../components.js";
-import { eur0, html, monthEnd, monthName, monthStart, query, today, useApi, useForm, useState, useSubmit } from "../util.js";
+import { eur0, html, monthName, today, useApi, useForm, useState, useSubmit } from "../util.js";
 import { BudgetLine } from "./dashboard.js";
 
 export function Budgets() {
   const { data, error, reload } = useApi("/budgets");
   const now = today();
-  const { data: past } = useApi(`/reports/summary${query({ from: monthStart(now, -3), to: monthEnd(now, -1) })}`);
+  const { data: past } = useApi("/budgets/averages");
+  const { categories } = useStore();
   const [editing, setEditing] = useState(null);
   if (error) return html`<${Notice} kind="error">${error}<//>`;
   if (!data) return html`<${Spinner} />`;
   const total = data.reduce((s, b) => ({ spent: s.spent + b.spent_cents, limit: s.limit + b.amount_cents }), { spent: 0, limit: 0 });
-  const averages = new Map((past?.expense_categories || []).flatMap((c) => [c, ...c.children]).map((c) => [c.category_id, Math.round(c.amount_cents / 3)]));
+  const averages = new Map(Object.entries(past?.categories || {}).map(([id, cents]) => [Number(id), cents]));
   const taken = new Set(data.map((b) => b.category_id));
-  const ideas = (past?.expense_categories || []).filter((c) => c.category_id && !taken.has(c.category_id)).slice(0, 5);
+  const ideas = categories.filter((c) => !c.parent_id && averages.get(c.id) > 0 && !taken.has(c.id))
+    .sort((a, b) => averages.get(b.id) - averages.get(a.id)).slice(0, 5);
   return html`<${PageHead} title="Budgets" text="Monatliche Obergrenzen je Kategorie. Eine Hauptkategorie schließt ihre Unterkategorien ein.">
       <button class="primary" onClick=${() => setEditing({})}><${Icon} name="plus" />Budget festlegen</button><//>
     <section class="card"><header class="card-head"><div><h2>${monthName(now)}</h2>${data.length > 0 && html`<p>${eur0(total.spent)} von ${eur0(total.limit)} ausgegeben. Der Strich zeigt, wie weit der Monat ist.</p>`}</div></header>
       ${data.length ? html`<div class="budget-grid">${data.map((b) => html`<div key=${b.category_id}><${BudgetLine} budget=${b} />
-          <div class="row spread"><span class="hint">Zuletzt Ø ${eur0(b.average_cents)} im Monat</span><button class="quiet small" onClick=${() => setEditing(b)}>Ändern</button></div></div>`)}</div>`
+          <div class="row spread"><span class="hint">${b.average_cents != null && `Zuletzt Ø ${eur0(b.average_cents)} im Monat`}</span><button class="quiet small" onClick=${() => setEditing(b)}>Ändern</button></div></div>`)}</div>`
         : html`<p class="empty">Noch keine Budgets festgelegt.</p>`}</section>
-    ${ideas.length > 0 && html`<section class="card"><header class="card-head"><div><h2>Größte Kategorien ohne Budget</h2><p>Durchschnitt der letzten drei vollen Monate.</p></div></header>
-      <ul class="simple-list">${ideas.map((c) => html`<li key=${c.category_id}><span class="grow">${c.name}</span><span class="num">${eur0(averages.get(c.category_id))}</span>
-        <button class="small" onClick=${() => setEditing({ category_id: c.category_id, amount_cents: Math.ceil(averages.get(c.category_id) / 1000) * 1000 })}>Budget festlegen</button></li>`)}</ul></section>`}
+    ${ideas.length > 0 && html`<section class="card"><header class="card-head"><div><h2>Größte Kategorien ohne Budget</h2><p>${past.months > 1 ? `Durchschnitt der letzten ${past.months === 2 ? "zwei" : "drei"} Monate.` : "Ausgaben im letzten Monat."}</p></div></header>
+      <ul class="simple-list">${ideas.map((c) => html`<li key=${c.id}><span class="grow">${c.name}</span><span class="num">${eur0(averages.get(c.id))}</span>
+        <button class="small" onClick=${() => setEditing({ category_id: c.id, amount_cents: Math.ceil(averages.get(c.id) / 1000) * 1000 })}>Budget festlegen</button></li>`)}</ul></section>`}
     ${editing && html`<${BudgetForm} budget=${editing} exists=${taken.has(editing.category_id)} averages=${averages} onClose=${() => setEditing(null)} onSaved=${reload} />`}`;
 }
 

@@ -163,12 +163,21 @@ def net_worth(conn: sqlite3.Connection, start: date, end: date, account_ids: lis
     return {"points": balance_series(ledgers, start, min(end, date.today()))}
 
 
+def _comparison_months(conn: sqlite3.Connection, today: date) -> list[date]:
+    """Bis zu drei volle Vormonate mit Umsätzen. Ein angebrochener erster Monat zählt nur, wenn es keinen vollen gibt."""
+    earliest = conn.execute("SELECT MIN(booking_date) FROM transactions").fetchone()[0]
+    if earliest is None:
+        return []
+    first = month_start(today)
+    months = [add_months(first, -i) for i in (1, 2, 3)]
+    full = [m for m in months if m >= date.fromisoformat(earliest) - timedelta(days=5)]
+    return full or [m for m in months if month_end(m).isoformat() >= earliest]
+
+
 def month_pace(conn: sqlite3.Connection, today: date, account_ids: list[int] | None = None) -> dict:
     """Aufgelaufene Ausgaben des Monats im Vergleich zum Durchschnitt der drei Vormonate."""
     first = month_start(today)
-    comparison_months = [add_months(first, -i) for i in (1, 2, 3)]
-    earliest = conn.execute("SELECT MIN(booking_date) FROM transactions").fetchone()[0]
-    comparison_months = [m for m in comparison_months if earliest and m.isoformat() >= earliest[:7] + "-01"]
+    comparison_months = _comparison_months(conn, today)
 
     def cumulative(start: date, last: date) -> list[int]:
         per_day = [0] * month_end(start).day
@@ -193,6 +202,18 @@ def month_pace(conn: sqlite3.Connection, today: date, account_ids: list[int] | N
     return {"month": first.isoformat()[:7], "days": length, "current": current, "average": averages}
 
 
+def category_averages(conn: sqlite3.Connection, today: date) -> dict:
+    """Durchschnittliche Ausgaben je Kategorie und Monat; Hauptkategorien einschließlich ihrer Unterkategorien."""
+    months = _comparison_months(conn, today)
+    totals: dict[int, int] = defaultdict(int)
+    for month in months:
+        for e in _entries(conn, month, month_end(month), None):
+            if e["kind"] == "expense":
+                for category_id in {e["category_id"], e["parent_id"]} - {None}:
+                    totals[category_id] -= e["amount_cents"]
+    return {"months": len(months), "categories": {k: round(v / len(months)) for k, v in totals.items()}}
+
+
 def budget_status(conn: sqlite3.Connection, today: date) -> list[dict]:
     first = month_start(today)
     spent: dict[int, int] = defaultdict(int)
@@ -202,16 +223,13 @@ def budget_status(conn: sqlite3.Connection, today: date) -> list[dict]:
         spent[e["category_id"]] -= e["amount_cents"]
         if e["parent_id"]:
             spent[e["parent_id"]] -= e["amount_cents"]
-    average: dict[int, int] = defaultdict(int)
-    for e in _entries(conn, add_months(first, -3), first - timedelta(days=1), None):
-        for category_id in {e["category_id"], e["parent_id"]} - {None}:
-            average[category_id] -= e["amount_cents"]
+    average = category_averages(conn, today)
     result = rows(conn.execute(
         """SELECT b.category_id, b.amount_cents, c.name, p.name AS parent_name FROM budgets b
              JOIN categories c ON c.id = b.category_id LEFT JOIN categories p ON p.id = c.parent_id
             ORDER BY c.sort_order"""))
     for budget in result:
         budget["spent_cents"] = spent.get(budget["category_id"], 0)
-        budget["average_cents"] = round(average.get(budget["category_id"], 0) / 3)
+        budget["average_cents"] = average["categories"].get(budget["category_id"], 0) if average["months"] else None
         budget["month_progress"] = round(today.day / month_end(today).day, 4)
     return result

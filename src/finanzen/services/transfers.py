@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import date
 
 from ..textnorm import normalize
+from .categorize import recategorize
 
 MAX_DAYS = 5
 _HINTS = (
@@ -103,3 +104,13 @@ def link_transfers(conn: sqlite3.Connection) -> int:
             )
             found += 1
     return found
+
+
+def release_orphans(conn: sqlite3.Connection) -> None:
+    """Umbuchungen ohne Gegenbuchung neu bewerten, nachdem Umsätze oder Konten gelöscht wurden."""
+    orphans = [r["id"] for r in conn.execute(
+        "SELECT id FROM transactions WHERE category_source = 'transfer' AND transfer_peer_id IS NULL")]
+    conn.executemany("UPDATE transactions SET category_id = NULL, category_source = NULL WHERE id = ?",
+                     [(i,) for i in orphans])
+    recategorize(conn, orphans)
+    link_transfers(conn)

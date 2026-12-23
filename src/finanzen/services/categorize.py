@@ -97,11 +97,14 @@ class Categorizer:
             votes[(r["counterparty_key"], bool(r["incoming"]))][r["category_id"]] += r["n"]
         self.learned = {key: counter.most_common(1)[0][0] for key, counter in votes.items()}
 
+    def by_rule(self, tx: dict) -> int | None:
+        return next((rule.category_id for rule in self.rules if rule.matches(tx)), None)
+
     def categorize(self, tx: dict) -> tuple[int | None, str | None]:
         """(category_id, Herkunft) für einen Umsatz, sonst (None, None)."""
-        for rule in self.rules:
-            if rule.matches(tx):
-                return rule.category_id, "rule"
+        category_id = self.by_rule(tx)
+        if category_id is not None:
+            return category_id, "rule"
         learned = self.learned.get((tx["counterparty_key"], tx["amount_cents"] > 0))
         if learned:
             return learned, "learned"
@@ -112,16 +115,30 @@ class Categorizer:
 
 
 def recategorize(conn: sqlite3.Connection, tx_ids: list[int] | None = None) -> int:
-    """Kategorien neu bestimmen (alle nicht von Hand gesetzten). Liefert die Zahl der Änderungen."""
+    """Kategorien neu bestimmen (alle nicht von Hand gesetzten). Liefert die Zahl der Änderungen.
+
+    Bei Umbuchungen gehen nur eigene Regeln vor, alles andere wäre ein Rückschritt.
+    """
     categorizer = Categorizer(conn)
     changed = 0
     wanted = set(tx_ids) if tx_ids is not None else None
     for row in conn.execute(
-        "SELECT * FROM transactions WHERE category_source IS NULL OR category_source NOT IN ('manual', 'transfer')"
+        """SELECT t.*, (SELECT s.id FROM categories s WHERE s.slug = CASE WHEN 'credit_card' IN (a.type, pa.type)
+                                                                       THEN 'card_settlement' ELSE 'transfer' END) AS transfer_id
+             FROM transactions t JOIN accounts a ON a.id = t.account_id
+             LEFT JOIN transactions p ON p.id = t.transfer_peer_id LEFT JOIN accounts pa ON pa.id = p.account_id
+            WHERE COALESCE(t.category_source, '') <> 'manual'"""
     ).fetchall():
         if wanted is not None and row["id"] not in wanted:
             continue
-        category_id, source = categorizer.categorize(dict(row))
+        if row["category_source"] == "transfer" or row["transfer_peer_id"]:
+            category_id, source = categorizer.by_rule(dict(row)), "rule"
+            if category_id is None:
+                if row["category_source"] == "transfer":
+                    continue
+                category_id, source = row["transfer_id"], "transfer"  # Die Regel dafür gibt es nicht mehr.
+        else:
+            category_id, source = categorizer.categorize(dict(row))
         if category_id != row["category_id"] or source != row["category_source"]:
             conn.execute(
                 "UPDATE transactions SET category_id = ?, category_source = ? WHERE id = ?",

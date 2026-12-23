@@ -288,7 +288,7 @@ class FinTSConnector:
             statement.account_name = f"{statement.institution} {statement.account_name}"
         fetched = FetchedAccount(ref=account.iban or f"{account.accountnumber}/{account.subaccount or ''}", statement=statement)
         if (info.get("currency") or "EUR") != "EUR":
-            fetched.error = "Fremdwährungskonten werden noch nicht unterstützt."
+            fetched.error, fetched.unsupported = "Fremdwährungskonten werden noch nicht unterstützt.", True
             return fetched
 
         self._step(interaction, f"{statement.account_name} wird abgerufen …")
@@ -310,6 +310,7 @@ class FinTSConnector:
         except FinTSUnsupportedOperation:
             note["result"] = "nicht unterstützt"
             fetched.error = "Die Bank stellt dieses Konto nicht über FinTS bereit. Bitte per CSV importieren."
+            fetched.unsupported = True
         except (SyncCancelled, FinTSClientPINError, FinTSClientTemporaryAuthError, FinTSConnectionError):
             raise
         except Exception as exc:  # noqa: BLE001 – ein Konto darf die übrigen nicht blockieren

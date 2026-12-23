@@ -99,6 +99,11 @@ def list_budgets(conn: Db) -> list[dict]:
     return reports.budget_status(conn, date.today())
 
 
+@router.get("/budgets/averages")
+def budget_averages(conn: Db) -> dict:
+    return reports.category_averages(conn, date.today())
+
+
 @router.put("/budgets/{category_id}")
 def set_budget(category_id: int, body: BudgetIn, conn: Db) -> dict:
     category = require(conn, "categories", category_id, "Kategorie")
@@ -176,6 +181,9 @@ def update_recurring(contract_id: int, body: RecurringPatch, conn: Db) -> dict:
     values = body.model_dump(exclude_unset=True, mode="json")
     if any(k in values and values[k] != current[k] for k in ("amount_cents", "interval", "category_id")):
         values["amount_locked"] = 1
+    if "status" in values:
+        # Merken, dass der Benutzer beendet hat. Sonst gälte der Vertrag nach der nächsten Erkennung wieder als laufend.
+        values["ended_on"] = date.today().isoformat() if values["status"] == "ended" else None
     update_row(conn, "recurring", contract_id, values)
     recurring.refresh(conn)
     return {"ok": True}

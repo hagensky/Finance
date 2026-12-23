@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from datetime import date
 
 import pytest
 import samples
@@ -8,6 +10,9 @@ from finanzen import __main__ as cli
 from finanzen import db
 from finanzen.app import create_app
 from finanzen.config import Config
+from finanzen.services import ingest, ledger
+from finanzen.services.backup import create_backup, list_backups
+from finanzen.services.schedule import add_months
 
 
 def upload(client, text, path="commit", **form):
@@ -113,6 +118,65 @@ def test_deleted_transaction_does_not_come_back(client):
     assert upload(client, samples.DKB_GIRO).json()["new"] == 0
 
 
+def test_deleted_transaction_does_not_come_back_from_another_source(client):
+    upload(client, samples.DKB_GIRO)
+    power = next(t for t in client.get("/api/transactions").json()["items"] if t["counterparty"].startswith("Stadtwerke"))
+    client.delete(f"/api/transactions/{power['id']}")
+    # Derselbe Umsatz im MT940-Auszug: anderer Text, gleiche Gegenseite.
+    other = samples.MT940.replace("D45,67", "D84,00")
+    items = upload(client, other, "preview", account_id=str(power["account_id"])).json()["items"]
+    assert [i["state"] for i in items if i["amount_cents"] == -8400] == ["duplicate"]
+    upload(client, other, account_id=str(power["account_id"]))
+    assert all(t["amount_cents"] != -8400 for t in client.get("/api/transactions").json()["items"])
+
+
+def test_edited_manual_transaction_gets_a_new_fingerprint(client):
+    account = client.post("/api/accounts", json={"name": "Giro", "opening_date": "2026-01-01"}).json()["id"]
+    entry = client.post("/api/transactions", json={"account_id": account, "booking_date": "2026-12-01", "amount_cents": -2340,
+                                                   "counterparty": "Bio Laden", "purpose": "Einkauf"}).json()["id"]
+    client.patch(f"/api/transactions/{entry}", json={"amount_cents": -9900, "counterparty": "Werkstatt", "booking_date": "2026-11-01"})
+    preview = upload(client, samples.OTHER_BANK, "preview", account_id=str(account)).json()
+    assert [i["state"] for i in preview["items"]] == ["new", "new"]
+
+
+def test_new_account_for_a_known_file(client):
+    known = upload(client, samples.DKB_GIRO).json()["account_id"]
+    assert {i["state"] for i in upload(client, samples.DKB_GIRO, "preview").json()["items"]} == {"duplicate"}
+    preview = upload(client, samples.DKB_GIRO, "preview", new_account="true").json()
+    assert preview["account_id"] is None and {i["state"] for i in preview["items"]} == {"new"}
+    result = upload(client, samples.DKB_GIRO, account_name="Zweitkonto", skip="[0]").json()
+    assert result["new"] == 2 and result["account_id"] != known
+    # Die nächste Datei gehört weiterhin eindeutig zum ersten Konto.
+    assert upload(client, samples.DKB_GIRO, "preview").json()["account_id"] == known
+
+
+def test_skipped_rows_are_never_stored(client):
+    account = upload(client, samples.DKB_GIRO).json()["account_id"]
+    for state in ("[0, 1, 2]",):
+        result = upload(client, samples.DKB_GIRO, account_id=str(account), skip=state, force_new=state).json()
+        assert (result["new"], result["duplicates"]) == (0, 3)
+
+
+def test_undo_through_the_api_takes_back_balance_and_number(client):
+    account = client.post("/api/accounts", json={"name": "Giro", "opening_balance_cents": 5_000, "opening_date": "2026-01-01"}).json()["id"]
+    result = upload(client, samples.DKB_GIRO, account_id=str(account)).json()
+    assert client.get("/api/accounts").json()[0]["balance_cents"] == 123456
+    listed = client.get("/api/imports").json()[0]
+    assert listed["has_balance"] and "iban" not in listed
+    assert client.delete(f"/api/imports/{result['import_id']}").json() == {"deleted": 3, "restored": 0}
+    after = client.get("/api/accounts").json()[0]
+    assert (after["balance_cents"], after["iban"]) == (5_000, "")
+
+
+def test_deleted_balance_does_not_reveal_an_older_one(client):
+    account = upload(client, samples.DKB_GIRO).json()["account_id"]
+    upload(client, samples.DKB_GIRO.replace("1.234,56", "2.000,00"))
+    anchors = client.get(f"/api/accounts/{account}/anchors").json()
+    assert [a["amount_cents"] for a in anchors] == [200_000]
+    client.delete(f"/api/accounts/{account}/anchors/{anchors[0]['id']}")
+    assert client.get(f"/api/accounts/{account}/anchors").json() == []
+
+
 def test_generic_csv_mapping_is_remembered(client):
     preview = upload(client, samples.OTHER_BANK, "preview").json()
     assert preview["table"]["header"][0] == "Buchungstag" and len(preview["items"]) == 2
@@ -128,6 +192,11 @@ def test_bad_uploads(client):
     assert upload(client, "nur text ohne tabelle").status_code == 422
     assert upload(client, samples.OTHER_BANK, mapping='{"unfug": 1}').status_code == 422
     assert upload(client, samples.DKB_GIRO, account_id="999").status_code == 404
+    for mapping in ({"delimiter": ";;", "header_row": 1}, {"delimiter": ";", "header_row": "x"},
+                    {"delimiter": ";", "header_row": 99, "booking_date": 0, "amount": 1}):
+        assert upload(client, samples.OTHER_BANK, "preview", mapping=json.dumps(mapping)).status_code == 422
+    damaged = upload(client, samples.CAMT.replace('<Ntry><Amt Ccy="EUR">30.00</Amt>', "<Ntry>", 1), "preview")
+    assert damaged.status_code == 422 and "03.12.2026" in damaged.json()["detail"]
 
 
 # --- Umsätze --------------------------------------------------------------------------------------
@@ -216,6 +285,72 @@ def test_category_management(filled):
     assert filled.delete(f"/api/categories/{category(filled, 'transfer')}").status_code == 422
 
 
+def test_category_cannot_move_into_its_own_child(filled):
+    parent = filled.post("/api/categories", json={"name": "Haushalt"}).json()["id"]
+    child = filled.post("/api/categories", json={"name": "Garten", "parent_id": parent}).json()["id"]
+    item = filled.get("/api/transactions").json()["items"][0]["id"]
+    filled.put(f"/api/transactions/{item}/category", json={"category_id": parent})
+    refused = filled.delete(f"/api/categories/{parent}", params={"move_to": child})
+    assert refused.status_code == 422 and "Unterkategorie" in refused.json()["detail"]
+    assert filled.get("/api/transactions", params={"category": parent}).json()["total"] == 1
+
+
+def test_rule_for_a_transfer_can_be_undone(client):
+    accounts = [client.post("/api/accounts", json={"name": n, "opening_date": "2026-01-01"}).json()["id"] for n in ("Giro", "Tagesgeld")]
+    ids = [client.post("/api/transactions", json={"account_id": a, "booking_date": "2026-12-01", "amount_cents": c,
+                                                  "counterparty": "Alex", "purpose": "Umbuchung"}).json()["id"]
+           for a, c in zip(accounts, (-30_000, 30_000), strict=True)]
+
+    def sources():
+        items = {t["id"]: t for t in client.get("/api/transactions").json()["items"]}
+        return [items[i]["category_source"] for i in ids]
+
+    assert sources() == ["transfer", "transfer"]
+    rule = client.post("/api/rules", json={"pattern": "alex", "amount_max": 0, "category_id": category(client, "hobby")}).json()
+    assert rule["changed"] == 1 and sources() == ["rule", "transfer"]
+    client.delete(f"/api/rules/{rule['id']}")
+    assert sources() == ["transfer", "transfer"]
+
+
+def test_ending_a_contract_through_the_api(client):
+    account = client.post("/api/accounts", json={"name": "Giro", "opening_date": "2026-01-01"}).json()["id"]
+    today = date.today()
+    for back in range(1, 6):
+        client.post("/api/transactions", json={"account_id": account, "amount_cents": -1299, "counterparty": "Netflix",
+                                               "booking_date": add_months(today, -back, 12).isoformat()})
+    client.post("/api/recurring/refresh")
+    contract = client.get("/api/recurring").json()[0]
+
+    def set_status(value):
+        assert client.patch(f"/api/recurring/{contract['id']}", json={"status": value}).status_code == 200
+        client.post("/api/recurring/refresh")
+        return client.get("/api/recurring").json()[0]["status"]
+
+    assert [set_status(s) for s in ("active", "ended", "active")] == ["active", "ended", "active"]
+
+
+def test_budget_averages(client):
+    assert client.get("/api/budgets/averages").json() == {"months": 0, "categories": {}}
+
+
+def test_failed_backup_leaves_nothing_behind(filled, config, monkeypatch):
+    good = filled.post("/api/backups", json={}).json()["name"]
+    real = sqlite3.connect
+
+    class Failing(sqlite3.Connection):
+        def backup(self, target, **_):
+            target.execute("CREATE TABLE halb (id)")
+            raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr("finanzen.services.backup.sqlite3.connect", lambda path: real(path, factory=Failing))
+    with pytest.raises(sqlite3.OperationalError):
+        create_backup(config.db_path, config.backup_dir)
+    monkeypatch.undo()
+    assert [f.name for f in list_backups(config.backup_dir, config.db_path.stem)][0] == good
+    assert all(f.suffix == ".db" for f in config.backup_dir.iterdir())
+    assert all((f.stat().st_mode & 0o077) == 0 for f in config.backup_dir.iterdir())
+
+
 def test_backup_and_download(filled, config):
     name = filled.post("/api/backups", json={}).json()["name"]
     data = filled.get(f"/api/backups/{name}").content
@@ -245,6 +380,62 @@ def test_demo_never_touches_the_data_directory(tmp_path, monkeypatch):
     assert not (tmp_path / "echt").exists()
     assert [existed for _, existed in used] == [True, True]
     assert used[0][0] != used[1][0] and not used[0][0].parent.exists()  # jeder Start beginnt neu
+
+
+def test_deleting_one_side_of_a_transfer_releases_the_other(client):
+    def account(name, iban):
+        return client.post("/api/accounts", json={"name": name, "iban": iban, "opening_date": "2026-01-01"}).json()["id"]
+
+    def book(account_id, cents):
+        return client.post("/api/transactions", json={"account_id": account_id, "booking_date": "2026-12-01", "amount_cents": cents,
+                                                      "counterparty": "Alex", "purpose": "Umbuchung"}).json()["id"]
+
+    def by_id():
+        return {t["id"]: t for t in client.get("/api/transactions").json()["items"]}
+
+    giro, savings = account("Giro", ""), account("Tagesgeld", "")
+    out, into = book(giro, -30_000), book(savings, 30_000)
+    assert by_id()[out]["transfer_peer_id"] == into and by_id()[out]["category_source"] == "transfer"
+    client.delete(f"/api/transactions/{into}")
+    assert (by_id()[out]["transfer_peer_id"], by_id()[out]["category_source"]) == (None, None)
+
+    into = book(savings, 30_000)
+    assert by_id()[out]["transfer_peer_id"] == into
+    client.delete(f"/api/accounts/{savings}")
+    assert (by_id()[out]["transfer_peer_id"], by_id()[out]["category_source"]) == (None, None)
+
+
+def test_upgrade_from_the_first_schema(config, monkeypatch):
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:1])
+    db.init_db(config.db_path)
+    with db.session(config.db_path) as conn:
+        conn.executescript("""
+            INSERT INTO bank_connections(id, name, bank_code, url, login_name, last_sync_at, created_at)
+                VALUES (1, 'DKB', '12030000', 'https://bank.example', 'x', '2026-12-10T08:00:00+00:00', '');
+            INSERT INTO accounts(id, name, type, connection_id, last_sync_at, created_at) VALUES
+                (1, 'Giro', 'giro', 1, '2026-12-10T08:00:00+00:00', ''), (2, 'Karte', 'credit_card', 1, '2026-11-20T08:00:00+00:00', '');
+            INSERT INTO imports(id, account_id, source, label, created_at) VALUES
+                (1, 1, 'csv', 'Umsatz.STA', '2026-12-01T10:00:00+00:00'), (2, 1, 'csv', 'umsatz.csv', '2026-12-02T10:00:00+00:00');
+            INSERT INTO transactions(id, account_id, booking_date, amount_cents, counterparty, source, import_id, fingerprint, created_at) VALUES
+                (1, 1, '2026-12-01', -100, 'A', 'csv', 1, 'a', '2026-12-01T10:00:01+00:00'),
+                (2, 1, '2026-12-01', -200, 'B', 'csv', 2, 'b', '2026-12-02T10:00:01+00:00'),
+                (3, 1, '2026-12-01', -300, 'C', 'csv', 2, 'c', '2026-11-30T10:00:00+00:00');
+            INSERT INTO balance_anchors(account_id, date, amount_cents, source, created_at) VALUES
+                (1, '2026-11-01', 5000, 'manual', '2026-11-01T10:00:00+00:00'), (1, '2026-12-02', 4400, 'csv', '2026-12-02T10:00:02+00:00');
+            INSERT INTO deleted_fingerprints(account_id, fingerprint) VALUES (1, 'z');
+        """)
+    monkeypatch.undo()
+    db.init_db(config.db_path)
+    with db.session(config.db_path) as conn:
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert [r[0] for r in conn.execute("SELECT origin FROM transactions ORDER BY id")] == ["MT940", "", ""]
+        assert [tuple(r) for r in conn.execute("SELECT amount_cents, intraday FROM current_anchors ORDER BY date")] == [(5000, 0), (4400, 1)]
+        assert ledger.load_ledgers(conn)[1].balance("2026-12-02") == 4400
+        assert conn.execute("SELECT complete_until FROM bank_connections").fetchone()[0].startswith("2026-11-20")
+        # Ein früher ergänzter eigener Eintrag (älter als der Import) bleibt bei der Rücknahme erhalten.
+        undone = ingest.undo_import(conn, 2)
+        assert (undone.deleted, undone.restored) == (1, 1)
+        assert [tuple(r) for r in conn.execute("SELECT id, source FROM transactions ORDER BY id")] == [(1, "csv"), (3, "manual")]
 
 
 def test_migrations_are_repeatable(config):

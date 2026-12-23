@@ -205,6 +205,64 @@ MIGRATIONS: list[str] = [
           FROM transaction_splits s
           JOIN transactions t ON t.id = s.transaction_id;
     """,
+    # 2 – Importe vollständig zurücknehmen, Gelöschtes und Beendetes dauerhaft merken
+    """
+    -- Dateiformat des Imports (z. B. "MT940"); unterscheidet Quellen, die alle "csv" heißen.
+    ALTER TABLE transactions ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+    -- Von Hand erfasste Angaben (JSON), bevor eine Bankbuchung sie ersetzt hat.
+    ALTER TABLE transactions ADD COLUMN merged_original TEXT;
+    UPDATE transactions SET origin = COALESCE((
+        SELECT CASE WHEN lower(i.label) LIKE '%.xml' THEN 'CAMT'
+                    WHEN lower(i.label) LIKE '%.sta' OR lower(i.label) LIKE '%.mt940' OR lower(i.label) LIKE '%.940'
+                    THEN 'MT940' ELSE '' END
+          FROM imports i WHERE i.id = transactions.import_id), '')
+     WHERE source = 'csv';
+
+    -- Kontonummer aus der Datei. assigned = 1: das Konto hatte noch keine und hat sie von diesem Import.
+    ALTER TABLE imports ADD COLUMN iban TEXT NOT NULL DEFAULT '';
+    ALTER TABLE imports ADD COLUMN card_last4 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE imports ADD COLUMN assigned INTEGER NOT NULL DEFAULT 0;
+
+    -- Mehrere Meldungen je Tag sind erlaubt, es gilt die jüngste. Nach einer Rücknahme gilt wieder die vorige.
+    CREATE TABLE balance_anchors_new (
+        id           INTEGER PRIMARY KEY,
+        account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        date         TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        source       TEXT NOT NULL,
+        import_id    INTEGER REFERENCES imports(id) ON DELETE SET NULL,
+        intraday     INTEGER NOT NULL DEFAULT 0,  -- Stand während des Tages, spätere Buchungen fehlen noch
+        created_at   TEXT NOT NULL
+    );
+    INSERT INTO balance_anchors_new(id, account_id, date, amount_cents, source, intraday, created_at)
+        SELECT id, account_id, date, amount_cents, source,
+               source <> 'manual' AND date(created_at, 'localtime') IS date, created_at
+          FROM balance_anchors;
+    DROP TABLE balance_anchors;
+    ALTER TABLE balance_anchors_new RENAME TO balance_anchors;
+    CREATE INDEX idx_anchor_account_date ON balance_anchors(account_id, date);
+    CREATE INDEX idx_anchor_import ON balance_anchors(import_id);
+    CREATE VIEW current_anchors AS
+        SELECT * FROM balance_anchors WHERE id IN (SELECT MAX(id) FROM balance_anchors GROUP BY account_id, date);
+
+    -- Genug Angaben, um einen gelöschten Umsatz auch in einer anderen Quelle wiederzuerkennen.
+    ALTER TABLE deleted_fingerprints ADD COLUMN booking_date TEXT;
+    ALTER TABLE deleted_fingerprints ADD COLUMN amount_cents INTEGER;
+    ALTER TABLE deleted_fingerprints ADD COLUMN counterparty TEXT NOT NULL DEFAULT '';
+    ALTER TABLE deleted_fingerprints ADD COLUMN counterparty_iban TEXT NOT NULL DEFAULT '';
+    ALTER TABLE deleted_fingerprints ADD COLUMN purpose TEXT NOT NULL DEFAULT '';
+    ALTER TABLE deleted_fingerprints ADD COLUMN end_to_end_ref TEXT NOT NULL DEFAULT '';
+    ALTER TABLE deleted_fingerprints ADD COLUMN source TEXT NOT NULL DEFAULT '';
+    ALTER TABLE deleted_fingerprints ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+
+    -- Tag, an dem der Vertrag von Hand beendet wurde. NULL bei "ended": es kam länger keine Zahlung.
+    ALTER TABLE recurring ADD COLUMN ended_on TEXT;
+
+    -- Bis hierhin sind alle Konten der Verbindung lückenlos abgerufen.
+    ALTER TABLE bank_connections ADD COLUMN complete_until TEXT;
+    UPDATE bank_connections SET complete_until = CASE WHEN last_sync_at IS NOT NULL THEN COALESCE(
+        (SELECT MIN(a.last_sync_at) FROM accounts a WHERE a.connection_id = bank_connections.id), last_sync_at) END;
+    """,
 ]
 
 

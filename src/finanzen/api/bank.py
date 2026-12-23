@@ -41,7 +41,7 @@ class AnswerIn(BaseModel):
 def _public(conn, row, manager: SyncManager) -> dict:
     accounts = db.rows(conn.execute(
         "SELECT id, name, last_sync_at FROM accounts WHERE connection_id = ? ORDER BY id", (row["id"],)))
-    hidden = {"client_state", "diagnostics"}
+    hidden = {"client_state", "diagnostics", "complete_until"}
     return {**{k: row[k] for k in row.keys() if k not in hidden}, "accounts": accounts,  # noqa: SIM118 – sqlite3.Row
             "pin_remembered": manager.remembered_pin(row["id"]) is not None,
             "has_diagnostics": bool(row["diagnostics"]),
@@ -49,9 +49,12 @@ def _public(conn, row, manager: SyncManager) -> dict:
 
 
 def _default_since(row) -> date:
-    """Nach dem ersten Abruf mit zehn Tagen Überlappung, weil Banken manchmal nachbuchen."""
-    if row["last_sync_at"]:
-        return date.fromisoformat(row["last_sync_at"][:10]) - timedelta(days=10)
+    """Ab dem letzten Abruf, bei dem alle Konten geklappt haben, sonst fehlten Umsätze des fehlgeschlagenen.
+
+    Zehn Tage Überlappung, weil Banken manchmal nachbuchen.
+    """
+    if row["complete_until"]:
+        return date.fromisoformat(row["complete_until"][:10]) - timedelta(days=10)
     return date.today() - timedelta(days=90)
 
 

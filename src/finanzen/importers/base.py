@@ -55,6 +55,7 @@ class ParsedStatement:
     card_last4: str = ""
     balance_cents: int | None = None
     balance_date: date | None = None
+    balance_intraday: bool = False  # Stand beim Export, nicht zum Tagesende
     pending_skipped: int = 0
     warnings: list[str] = field(default_factory=list)
 
@@ -69,4 +70,9 @@ def decode(data: bytes) -> str:
 
 
 def read_csv(text: str, delimiter: str) -> list[list[str]]:
-    return [[cell.strip() for cell in row] for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
+    # newline=None: auch einzelne Wagenrückläufe (alte Mac-Dateien) sind Zeilenenden.
+    lines = io.StringIO(text, newline=None)
+    try:
+        return [[cell.strip() for cell in row] for row in csv.reader(lines, delimiter=delimiter)]
+    except csv.Error as exc:
+        raise StatementError("Die CSV-Datei ist beschädigt, vermutlich fehlt ein Anführungszeichen.") from exc

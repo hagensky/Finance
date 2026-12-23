@@ -190,8 +190,8 @@ export const categoryGroups = (categories, kind) =>
 const KIND_NAMES = { expense: "Ausgaben", income: "Einnahmen", transfer: "Umbuchungen" };
 
 /** Kategorieauswahl für Formulare und Filter. value/onChange als Text ("" = leer). */
-export function CategorySelect({ value, onChange, kinds = ["expense", "income", "transfer"], empty = "Keine Kategorie", extra, ...props }) {
-  const { categories } = useStore();
+export function CategorySelect({ value, onChange, kinds = ["expense", "income", "transfer"], empty = "Keine Kategorie", extra, filter = () => true, ...props }) {
+  const categories = useStore().categories.filter(filter);
   return html`<select ...${props} value=${value ?? ""} onChange=${(e) => onChange(e.target.value)}>
     ${empty && html`<option value="">${empty}</option>`}${extra}
     ${kinds.map((kind) => html`<optgroup key=${kind} label=${KIND_NAMES[kind]}>

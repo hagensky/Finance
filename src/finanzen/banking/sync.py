@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import threading
 import time
@@ -14,6 +15,7 @@ from .. import db
 from ..services import ingest, recurring
 from .base import BankConnector, BankError, Challenge, Choice, FetchedAccount, FetchResult, SyncCancelled
 
+log = logging.getLogger(__name__)
 ANSWER_TIMEOUT = 300  # Sekunden, bis ein unbeantworteter Abruf abbricht
 
 
@@ -140,6 +142,8 @@ class SyncManager:
              before_store: Callable[[], None] | None) -> None:
         connection_id = session.connection_id
         extra: dict = {}
+        started = db.now_iso()
+        complete = False
         try:
             result = connector.fetch(session, since)
             if before_store:
@@ -149,6 +153,7 @@ class SyncManager:
             if pin:
                 self._pins[connection_id] = pin
             status, message, extra = "done", _summary_text(summary), {"accounts": summary}
+            complete = all(a.error is None or a.unsupported for a in result.accounts)
         except SyncCancelled:
             status, message = "cancelled", "Der Abruf wurde abgebrochen oder nicht rechtzeitig freigegeben."
         except BankError as exc:
@@ -157,14 +162,33 @@ class SyncManager:
             status, message = "error", str(exc)
         except Exception as exc:  # noqa: BLE001 – die Oberfläche braucht in jedem Fall ein Ende
             status, message = "error", f"Die abgerufenen Umsätze konnten nicht gespeichert werden ({type(exc).__name__})."
-        with db.session(self._db_path) as conn:
-            conn.execute(
-                "UPDATE bank_connections SET last_status = ?, last_message = ?, diagnostics = ?, "
-                "last_sync_at = CASE WHEN ? = 'done' THEN ? ELSE last_sync_at END WHERE id = ?",
-                (status, message, json.dumps(connector.diagnostics, ensure_ascii=False), status, db.now_iso(),
-                 connection_id),
-            )
-        session._set(status=status, message=message, **extra)
+        try:
+            with db.session(self._db_path) as conn:
+                _store_outcome(conn, connection_id, status, message, connector.diagnostics)
+                if complete:
+                    _mark_complete(conn, connection_id, since, started)
+        except Exception as exc:  # noqa: BLE001 – die Umsätze sind schon gespeichert, der nächste Abruf holt nur mehr als nötig
+            log.warning("Stand des Bankabrufs nicht gespeichert (%s)", type(exc).__name__)
+        finally:
+            # In jedem Fall abschließen, sonst wäre bis zum Neustart kein weiterer Abruf möglich.
+            session._set(status=status, message=message, **extra)
+
+
+def _store_outcome(conn, connection_id: int, status: str, message: str, diagnostics: dict) -> None:
+    conn.execute(
+        "UPDATE bank_connections SET last_status = ?, last_message = ?, diagnostics = ?, "
+        "last_sync_at = CASE WHEN ? = 'done' THEN ? ELSE last_sync_at END WHERE id = ?",
+        (status, message, json.dumps(diagnostics, ensure_ascii=False), status, db.now_iso(), connection_id),
+    )
+
+
+def _mark_complete(conn, connection_id: int, since: date, until: str) -> None:
+    """Alle Konten sind bis `until` abgerufen, sofern der Abruf an den vorigen lückenlos anschließt."""
+    conn.execute(
+        "UPDATE bank_connections SET complete_until = ? "
+        "WHERE id = ? AND (complete_until IS NULL OR substr(complete_until, 1, 10) >= ?)",
+        (until, connection_id, since.isoformat()),
+    )
 
 
 def _summary_text(summary: list[dict]) -> str:
@@ -189,8 +213,9 @@ def store_result(conn, connection_id: int, result: FetchResult) -> list[dict]:
             account_id = ingest.create_account(conn, fetched.statement)
             created = True
         conn.execute(
-            "UPDATE accounts SET connection_id = ?, bank_ref = ?, iban = CASE WHEN iban = '' THEN ? ELSE iban END WHERE id = ?",
-            (connection_id, fetched.ref, fetched.statement.iban, account_id),
+            "UPDATE accounts SET connection_id = ?, bank_ref = ?, iban = CASE WHEN iban = '' THEN ? ELSE iban END, "
+            "card_last4 = CASE WHEN card_last4 = '' THEN ? ELSE card_last4 END WHERE id = ?",
+            (connection_id, fetched.ref, fetched.statement.iban, fetched.statement.card_last4, account_id),
         )
         name = conn.execute("SELECT name FROM accounts WHERE id = ?", (account_id,)).fetchone()["name"]
         entry = {"name": name, "account_id": account_id, "created": created, "error": fetched.error,
@@ -223,11 +248,13 @@ def _match_account(conn, connection_id: int, fetched: FetchedAccount, result: Fe
     if account_id:
         return account_id
     # Per CSV angelegte Karte ohne gemeinsame Nummer: nur zuordnen, wenn es auf beiden Seiten genau eine gibt.
+    # Sind beide Nummern bekannt und verschieden, ist es eine andere Karte.
     statement = fetched.statement
     if statement.account_type in ("credit_card", "depot") and statement.institution:
         local = conn.execute(
-            "SELECT id FROM accounts WHERE type = ? AND institution = ? AND bank_ref IS NULL AND archived = 0",
-            (statement.account_type, statement.institution),
+            "SELECT id FROM accounts WHERE type = ? AND institution = ? AND bank_ref IS NULL AND archived = 0 "
+            "AND (card_last4 = '' OR ? = '')",
+            (statement.account_type, statement.institution, statement.card_last4),
         ).fetchall()
         remote = [a for a in result.accounts if a.statement.account_type == statement.account_type]
         if len(local) == 1 and len(remote) == 1:

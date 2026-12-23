@@ -2,6 +2,9 @@
 
 Ein Anker ist der Stand am Ende eines Tages. Davor und danach wird mit den Umsätzen gerechnet,
 deshalb stimmen auch Salden für Zeiträume vor dem ersten gemeldeten Kontostand.
+
+Banken melden den Stand allerdings oft mitten am Tag. Was am selben Tag noch gebucht wird, fehlt dann
+im Anker und kommt erst mit einem späteren Import dazu (`intraday`).
 """
 
 from __future__ import annotations
@@ -69,29 +72,49 @@ def load_ledgers(conn: sqlite3.Connection, account_ids: list[int] | None = None)
             ledger.dates.append(row["booking_date"])
             ledger.cumulative.append(previous + row["total"])
 
-    # Von Hand erfasste Umsätze, die am Tag des Ankers, aber nach ihm eingetragen wurden,
-    # sind im Ankerbetrag noch nicht enthalten.
+    # Umsätze vom Tag des Ankers, die erst nach ihm dazukamen. Von Hand erfasste sind im Ankerbetrag nie
+    # enthalten, importierte nur dann nicht, wenn die Bank den Stand während des Tages gemeldet hat.
+    anchors: dict[int, list[sqlite3.Row]] = {}
     for row in conn.execute(
-        """SELECT b.account_id, b.date, b.amount_cents,
-                  (SELECT COALESCE(SUM(t.amount_cents), 0) FROM transactions t
-                    WHERE t.account_id = b.account_id AND t.booking_date = b.date
-                      AND t.source = 'manual' AND t.created_at > b.created_at) AS late
-             FROM balance_anchors b ORDER BY b.account_id, b.date"""
+        """SELECT b.account_id, b.date, b.amount_cents, b.intraday,
+                  COALESCE(SUM(CASE WHEN t.source = 'manual' THEN t.amount_cents END), 0) AS late_manual,
+                  COALESCE(SUM(CASE WHEN t.source <> 'manual' THEN t.amount_cents END), 0) AS late_imported
+             FROM current_anchors b
+             LEFT JOIN transactions t ON t.account_id = b.account_id AND t.booking_date = b.date
+                                     AND t.created_at > b.created_at
+            GROUP BY b.id ORDER BY b.account_id, b.date"""
     ):
-        ledger = ledgers.get(row["account_id"])
-        if ledger:
-            ledger.anchor_dates.append(row["date"])
-            ledger.anchor_amounts.append(row["amount_cents"])
-            ledger.anchor_base.append(row["amount_cents"] + row["late"] - ledger.movement_until(row["date"]))
+        anchors.setdefault(row["account_id"], []).append(row)
+    for account_id, reported in anchors.items():
+        if account_id in ledgers:
+            _add_anchors(ledgers[account_id], reported)
     return ledgers
 
 
-def set_anchor(conn: sqlite3.Connection, account_id: int, day: date | str, amount_cents: int, source: str) -> None:
+def _add_anchors(ledger: AccountLedger, reported: list[sqlite3.Row]) -> None:
+    bases: list[int] = []
+    for row in reversed(reported):
+        base = row["amount_cents"] + row["late_manual"] - ledger.movement_until(row["date"])
+        if late := row["late_imported"]:
+            # Der nächste gemeldete Stand verrät, ob die nachgereichten Umsätze schon enthalten waren.
+            following = bases[-1] if bases else None
+            if following == base + late or (following != base and row["intraday"]):
+                base += late
+        bases.append(base)
+    ledger.anchor_dates = [row["date"] for row in reported]
+    ledger.anchor_amounts = [row["amount_cents"] for row in reported]
+    ledger.anchor_base = bases[::-1]
+
+
+def set_anchor(conn: sqlite3.Connection, account_id: int, day: date | str, amount_cents: int, source: str,
+               import_id: int | None = None, intraday: bool = False) -> None:
+    """Kontostand eintragen. Mit `import_id` bleibt ein früherer Stand desselben Tages für die Rücknahme erhalten."""
+    if import_id is None:
+        conn.execute("DELETE FROM balance_anchors WHERE account_id = ? AND date = ?", (account_id, str(day)))
     conn.execute(
-        """INSERT INTO balance_anchors(account_id, date, amount_cents, source, created_at) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(account_id, date) DO UPDATE
-              SET amount_cents = excluded.amount_cents, source = excluded.source, created_at = excluded.created_at""",
-        (account_id, str(day), amount_cents, source, now_iso()),
+        "INSERT INTO balance_anchors(account_id, date, amount_cents, source, import_id, intraday, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (account_id, str(day), amount_cents, source, import_id, int(intraday), now_iso()),
     )
 
 

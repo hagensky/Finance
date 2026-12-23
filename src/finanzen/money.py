@@ -9,8 +9,18 @@ from decimal import Decimal, InvalidOperation
 _DATE_FORMATS = ("%d.%m.%Y", "%d.%m.%y", "%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d", "%d-%m-%Y", "%Y%m%d")
 
 
+MAX_CENTS = 10**15  # zehn Billionen Euro; darüber ist es kein Betrag, sondern ein Lesefehler
+
+
 def to_cents(value: Decimal | float | int | str) -> int:
-    return int((Decimal(str(value)) * 100).quantize(Decimal(1)))
+    """Wirft ValueError, wenn der Wert keine Zahl ist."""
+    try:
+        cents = int((Decimal(str(value)) * 100).quantize(Decimal(1)))
+    except (InvalidOperation, OverflowError, ValueError) as exc:
+        raise ValueError(f"Kein gültiger Betrag: {str(value)!r}") from exc
+    if abs(cents) > MAX_CENTS:
+        raise ValueError(f"Kein gültiger Betrag: {str(value)!r}")
+    return cents
 
 
 def parse_amount(text: str) -> int:
@@ -31,10 +41,7 @@ def parse_amount(text: str) -> int:
         raw = raw.replace(".", "")
     if not re.fullmatch(r"\d+(\.\d+)?|\.\d+", raw):
         raise ValueError(f"Kein gültiger Betrag: {text!r}")
-    try:
-        cents = to_cents(Decimal(raw))
-    except InvalidOperation as exc:
-        raise ValueError(f"Kein gültiger Betrag: {text!r}") from exc
+    cents = to_cents(raw)
     return -cents if negative else cents
 
 

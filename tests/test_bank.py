@@ -1,14 +1,17 @@
 import json
+import sqlite3
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import fake_bank
 import pytest
+from conftest import make_account, statement, tx
 from fints.models import SEPAAccount
 
 from finanzen import db
-from finanzen.banking.base import BankError, ConnectionSettings
+from finanzen.banking.base import BankError, ConnectionSettings, FetchedAccount, FetchResult
 from finanzen.banking.fints_connector import FinTSConnector
+from finanzen.banking.sync import store_result
 
 
 class Autopilot:
@@ -185,3 +188,87 @@ def test_cancel_sync(client, config, bank):
     client.post(f"/api/bank/sync/{started['id']}/cancel", json={})
     assert _wait(client, started["id"], ("cancelled", "done", "error"))["status"] == "cancelled"
 
+
+# --- Ablauf und Zuordnung ohne Bankserver ---------------------------------------------------------
+
+
+class StubConnector:
+    """Liefert vorbereitete Konten, ohne eine Verbindung aufzubauen."""
+
+    def __init__(self, *accounts):
+        self.diagnostics = {}
+        self.result = FetchResult(accounts=list(accounts))
+
+    def fetch(self, interaction, since):
+        return self.result
+
+
+def fetched(ref, *transactions, error=None, unsupported=False, **extra):
+    return FetchedAccount(ref=ref, statement=statement(*transactions, account_name=ref, **extra), error=error, unsupported=unsupported)
+
+
+@pytest.fixture
+def manager(client, config):
+    with db.session(config.db_path) as conn:
+        conn.execute("INSERT INTO bank_connections(id, name, bank_code, url, login_name, created_at) "
+                     "VALUES (1, 'DKB', '12030000', 'https://bank.example', 'x', '')")
+    return client.app.state.sync
+
+
+def run(manager, connector, since):
+    session = manager.start(1, connector, since)
+    for _ in range(200):
+        if session.finished:
+            return session.snapshot()
+        time.sleep(0.02)
+    raise AssertionError("Abruf hängt")
+
+
+def default_since(client):
+    return date.fromisoformat(client.get("/api/bank/connections").json()["connections"][0]["default_since"])
+
+
+def test_failed_account_is_fetched_again_from_where_it_stopped(client, config, manager):
+    first = date.today() - timedelta(days=90)
+    assert default_since(client) == first
+    run(manager, StubConnector(fetched("giro"), fetched("tagesgeld")), first)
+    with db.session(config.db_path) as conn:
+        conn.execute("UPDATE bank_connections SET complete_until = ?", ((date.today() - timedelta(days=40)).isoformat(),))
+    expected = date.today() - timedelta(days=50)
+
+    assert run(manager, StubConnector(fetched("giro"), fetched("tagesgeld", error="Störung")), expected)["status"] == "done"
+    assert default_since(client) == expected
+    # Ein von Hand später gewählter Beginn lässt eine Lücke, die der nächste Abruf noch schließen muss.
+    run(manager, StubConnector(fetched("giro"), fetched("tagesgeld")), date.today() - timedelta(days=5))
+    assert default_since(client) == expected
+    # Konten, die es über FinTS nie gibt, halten den Stand nicht auf.
+    run(manager, StubConnector(fetched("giro"), fetched("tagesgeld"), fetched("karte", error="Nicht über FinTS", unsupported=True)), expected)
+    assert default_since(client) == date.today() - timedelta(days=10)
+
+
+def test_sync_ends_even_if_the_outcome_cannot_be_saved(client, manager, monkeypatch):
+    def locked(*_):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("finanzen.banking.sync._store_outcome", locked)
+    connector = StubConnector(fetched("giro", tx("2026-12-01", -5, "A")))
+    assert run(manager, connector, date(2026, 12, 1))["status"] == "done"
+    monkeypatch.undo()
+    assert run(manager, connector, date(2026, 12, 1))["status"] == "done"
+
+
+def test_card_with_another_number_is_a_different_card(conn):
+    conn.execute("INSERT INTO bank_connections(id, name, bank_code, url, login_name, created_at) VALUES (1, 'DKB', '1', '', '', '')")
+    old = make_account(conn, "Alte Karte", "credit_card", institution="DKB", card_last4="1111")
+
+    def store(number):
+        card = fetched(f"karte-{number}", tx("2026-12-01", -5, "A"), account_type="credit_card", institution="DKB", card_last4=number)
+        return store_result(conn, 1, FetchResult(accounts=[card]))[0]
+
+    other = store("2222")
+    assert other["created"] and other["account_id"] != old
+    # Ohne bekannte Nummer auf einer Seite bleibt die Zuordnung über Bank und Art.
+    unknown = make_account(conn, "Karte aus CSV", "credit_card", institution="DKB")
+    third = store("3333")
+    assert (third["account_id"], third["created"]) == (unknown, False)
+    assert conn.execute("SELECT card_last4 FROM accounts WHERE id = ?", (unknown,)).fetchone()[0] == "3333"

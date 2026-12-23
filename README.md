@@ -42,7 +42,8 @@ Der Browser öffnet sich unter <http://localhost:8765>. Alternativ `start.sh` (L
 
 Im Hintergrund:
 
-- **Doppeltes wird erkannt**, auch wenn dieselbe Buchung einmal als Datei und einmal per Abruf kommt oder vorher von Hand erfasst wurde.
+- **Doppeltes wird erkannt**, auch wenn dieselbe Buchung einmal als Datei und einmal per Abruf kommt, in zwei Dateiformaten vorliegt oder vorher von Hand erfasst wurde.
+- **Jeder Import lässt sich zurücknehmen**, samt gemeldetem Kontostand. Eigene Einträge, die er ergänzt hat, bekommen ihre alten Angaben zurück.
 - **Umbuchungen** zwischen eigenen Konten und Kreditkartenabrechnungen werden verknüpft und zählen nicht als Einnahme oder Ausgabe.
 - **Lücken fallen auf:** Passen gemeldete Kontostände und Umsätze nicht zusammen, erscheint ein Hinweis mit Zeitraum und Betrag.
 - **Kategorien** kommen aus eigenen Regeln, dann aus früheren Zuordnungen, zuletzt aus einer Liste bekannter Händler.

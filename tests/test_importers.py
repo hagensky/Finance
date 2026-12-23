@@ -114,3 +114,31 @@ def test_xml_with_external_entity_reads_no_files(tmp_path):
 def test_unusable_files_are_explained(data):
     with pytest.raises(StatementError):
         parse_file(data)
+
+
+@pytest.mark.parametrize("data", [
+    samples.CAMT.replace('<Ntry><Amt Ccy="EUR">30.00</Amt>', "<Ntry>", 1),  # Buchung ohne Betrag
+    samples.CAMT.replace("<Dt>2026-12-03</Dt>", "<Dt>2026-13-03</Dt>"),
+    samples.CAMT.replace(">500.10<", ">viel<"),
+    samples.MT940.replace(":61:2612021202", ":61:2613321202"),
+    samples.MT940.replace(":62F:C261204", ":62F:C269904"),
+    '"Buchungstag;Betrag\n' + "x;1\n" * 40_000,  # nie geschlossenes Anführungszeichen
+    "a;;\n;b;\n;;c\n",
+])
+def test_damaged_files_are_reported_not_raised(data):
+    with pytest.raises(StatementError) as error:
+        if parse_file(data.encode()) is None:
+            generic_csv.parse(data, generic_csv.guess_mapping(data))
+    assert str(error.value)
+
+
+def test_csv_with_old_mac_line_endings():
+    assert len(parse_file(samples.DKB_GIRO.replace("\n", "\r").encode()).transactions) == 3
+    text = samples.OTHER_BANK.replace("\n", "\r")
+    assert len(generic_csv.parse(text, generic_csv.guess_mapping(text)).transactions) == 2
+
+
+@pytest.mark.parametrize("text", ["9" * 40, "1" + "0" * 16])
+def test_absurd_amounts_are_rejected(text):
+    with pytest.raises(ValueError):
+        parse_amount(text)

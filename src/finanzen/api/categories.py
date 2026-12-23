@@ -87,7 +87,9 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
     if move_to is not None:
         if move_to == category_id:
             raise HTTPException(422, "Bitte eine andere Zielkategorie wählen.")
-        require(conn, "categories", move_to, "Zielkategorie")
+        target = require(conn, "categories", move_to, "Zielkategorie")
+        if target["parent_id"] == category_id:
+            raise HTTPException(422, "Die Zielkategorie würde als Unterkategorie mit gelöscht. Bitte eine andere wählen.")
         for table in ("transactions", "transaction_splits", "rules", "recurring"):
             conn.execute(f"UPDATE {table} SET category_id = ? WHERE category_id = ?", (move_to, category_id))
     conn.execute("UPDATE transactions SET category_source = NULL WHERE category_id = ? OR category_id IN "
@@ -116,6 +118,12 @@ def _validate_rule(conn, body: RuleIn) -> None:
             raise HTTPException(422, f"Der reguläre Ausdruck ist ungültig: {exc}") from exc
 
 
+def _apply_rules(conn) -> int:
+    changed = categorize.recategorize(conn)
+    link_transfers(conn)  # Ohne die alte Regel kann ein Umsatz wieder als Umbuchung gelten.
+    return changed
+
+
 def _as_rule(body: RuleIn) -> categorize.Rule:
     return categorize.Rule(id=0, **body.model_dump(exclude={"priority", "active"}))
 
@@ -137,7 +145,7 @@ def create_rule(body: RuleIn, conn: Db) -> dict:
         """INSERT INTO rules(field, match_type, pattern, amount_min, amount_max, account_id, category_id, priority, active, created_at)
            VALUES (:field, :match_type, :pattern, :amount_min, :amount_max, :account_id, :category_id, :priority, :active, :created_at)""",
         {**body.model_dump(), "created_at": db.now_iso()}).lastrowid
-    return {"id": rule_id, "changed": categorize.recategorize(conn)}
+    return {"id": rule_id, "changed": _apply_rules(conn)}
 
 
 @router.put("/rules/{rule_id}")
@@ -145,13 +153,13 @@ def update_rule(rule_id: int, body: RuleIn, conn: Db) -> dict:
     require(conn, "rules", rule_id, "Regel")
     _validate_rule(conn, body)
     update_row(conn, "rules", rule_id, body.model_dump())
-    return {"ok": True, "changed": categorize.recategorize(conn)}
+    return {"ok": True, "changed": _apply_rules(conn)}
 
 
 @router.delete("/rules/{rule_id}")
 def delete_rule(rule_id: int, conn: Db) -> dict:
     conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
-    return {"ok": True, "changed": categorize.recategorize(conn)}
+    return {"ok": True, "changed": _apply_rules(conn)}
 
 
 @router.post("/categorize")

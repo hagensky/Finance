@@ -69,6 +69,7 @@ class FetchedAccount:
     ref: str  # stabiler Bezug zum Bankkonto innerhalb der Verbindung
     statement: ParsedStatement
     error: str | None = None
+    unsupported: bool = False  # Fehler, an dem auch ein späterer Abruf nichts ändert
 
 
 @dataclass

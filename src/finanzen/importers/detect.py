@@ -15,7 +15,13 @@ def parse_file(data: bytes, filename: str = "") -> ParsedStatement | None:
         raise StatementError("PDF-Auszüge lassen sich nicht einlesen. Bitte im Banking den CSV-Export verwenden.")
     if head.startswith(b"PK"):
         raise StatementError("Bitte die ZIP- bzw. Excel-Datei erst entpacken oder als CSV speichern.")
-    if head.startswith(b"<"):
-        return camt.parse_bytes(data)
-    text = decode(data)
-    return mt940.parse(text) or dkb.parse(text)
+    try:
+        if head.startswith(b"<"):
+            return camt.parse_bytes(data)
+        text = decode(data)
+        return mt940.parse(text) or dkb.parse(text)
+    except StatementError:
+        raise
+    except Exception as exc:  # Bibliotheken melden kaputte Dateien auf viele Arten, die Oberfläche braucht einen Satz.
+        raise StatementError("Die Datei ließ sich nicht einlesen. Sie ist beschädigt oder anders aufgebaut als erwartet. "
+                             f"({type(exc).__name__})") from exc

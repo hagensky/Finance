@@ -13,14 +13,22 @@ def create_backup(db_path: Path, backup_dir: Path, reason: str = "manuell") -> P
     """Konsistente Kopie im laufenden Betrieb; alte Sicherungen werden aufgeräumt."""
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     target = backup_dir / f"{db_path.stem}-{datetime.now():%Y%m%d-%H%M%S-%f}-{reason}.db"
-    source = sqlite3.connect(db_path)
-    destination = sqlite3.connect(target)
+    # Erst unter anderem Namen schreiben: Eine abgebrochene Kopie darf nie als Sicherung in der Liste stehen.
+    partial = target.with_name(f"{target.name}.unvollstaendig")
+    partial.touch(mode=0o600)
     try:
-        source.backup(destination)
-    finally:
-        destination.close()
-        source.close()
-    target.chmod(0o600)
+        source = sqlite3.connect(db_path)
+        destination = sqlite3.connect(partial)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        partial.replace(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        partial.with_name(f"{partial.name}-journal").unlink(missing_ok=True)
+        raise
     for old in list_backups(backup_dir, db_path.stem)[KEEP:]:
         old.unlink()
     return target

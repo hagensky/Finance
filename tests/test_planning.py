@@ -185,3 +185,146 @@ def test_matrix_shows_income_subcategories_directly(conn):
     ingest.ingest(conn, account, statement(tx("2026-11-27", 3000, "Muster AG", "Gehalt November")), "csv", "t")
     matrix = reports.matrix(conn, date(2026, 11, 1), TODAY)
     assert [(g["name"], g["values"]) for g in matrix["income"]] == [("Gehalt", [300000, 0])]
+
+
+# --- Verträge: Zuordnung und Lebenslauf -----------------------------------------------------------
+
+
+def by_amount(conn, today=TODAY):
+    recurring.refresh(conn, today)
+    return {c["amount_cents"]: c for c in recurring.list_contracts(conn, today)}
+
+
+def test_contract_ended_by_hand_stays_ended_until_the_next_payment(conn):
+    account = make_account(conn)
+    ingest.ingest(conn, account, statement(*monthly(date(2026, 1, 15), 12, 15, -12.99, "Netflix")), "csv", "t")
+    recurring.refresh(conn, TODAY)
+    conn.execute("UPDATE recurring SET status = 'active'")
+    before = forecast.forecast(conn, 3, today=TODAY)
+    conn.execute("UPDATE recurring SET status = 'ended', ended_on = '2026-12-20'")
+    assert contracts(conn)["Netflix"]["status"] == "ended"
+    after = forecast.forecast(conn, 3, today=TODAY)
+    # Die alten Zahlungen tauchen auch nicht als variable Ausgabe wieder auf.
+    assert after["events"] == [] and after["baseline"]["expense_cents"] == 0
+    assert after["end_balance_cents"] - before["end_balance_cents"] == 3 * 1299
+
+    ingest.ingest(conn, account, statement(tx("2027-01-15", -12.99, "Netflix")), "csv", "t")
+    recurring.refresh(conn, date(2027, 1, 16))
+    row = conn.execute("SELECT status, ended_on FROM recurring").fetchone()
+    assert tuple(row) == ("active", None)
+
+
+def test_contracts_keep_their_identity_when_another_one_starts(conn):
+    account = make_account(conn)
+    ingest.ingest(conn, account, statement(
+        *monthly(date(2026, 1, 3), 12, 3, -20, "Versicherung AG", "Lastschrift Hausrat"),
+        *monthly(date(2026, 1, 3), 12, 3, -75, "Versicherung AG", "Lastschrift BU")), "csv", "t")
+    recurring.refresh(conn, TODAY)
+    conn.execute("UPDATE recurring SET status = 'ignored' WHERE amount_cents = -2000")
+    conn.execute("UPDATE recurring SET status = 'active', name = 'Berufsunfähigkeit' WHERE amount_cents = -7500")
+    ids = {c["amount_cents"]: c["id"] for c in recurring.list_contracts(conn, TODAY)}
+    ingest.ingest(conn, account, statement(*monthly(date(2026, 6, 3), 7, 3, -8, "Versicherung AG", "Lastschrift Handy")), "csv", "t")
+    for _ in range(2):  # auch ein zweiter Durchlauf ändert nichts mehr
+        now = by_amount(conn)
+        assert {a: (c["id"], c["status"]) for a, c in now.items() if a in ids} == {
+            -2000: (ids[-2000], "ignored"), -7500: (ids[-7500], "active")}
+        assert now[-7500]["name"] == "Berufsunfähigkeit" and now[-7500]["payment_count"] == 12
+        assert now[-800]["status"] == "suggested"
+
+
+@pytest.mark.parametrize(("days", "expected"), [
+    # Zum Monatsletzten, an Wochenenden am nächsten Werktag
+    (("2026-02-02", "2026-03-02", "2026-03-31", "2026-04-30", "2026-06-01", "2026-06-30"),
+     ["2026-07-31", "2026-08-31", "2026-09-30", "2026-10-31"]),
+    # Zum 28., der Ende Februar und im März auf ein Wochenende fällt
+    (("2026-01-28", "2026-03-02", "2026-03-30", "2026-04-28", "2026-05-28", "2026-06-29"),
+     ["2026-07-28", "2026-08-28", "2026-09-28", "2026-10-28"]),
+    # Zum 1., an Wochenenden am letzten Werktag davor
+    (("2026-01-30", "2026-02-27", "2026-04-01", "2026-05-01", "2026-05-29", "2026-07-01"),
+     ["2026-08-01", "2026-09-01", "2026-10-01"]),
+])
+def test_payments_around_the_end_of_the_month(conn, days, expected):
+    account = make_account(conn)
+    ingest.ingest(conn, account, statement(*[tx(d, -50, "Sparplan Bank", "Lastschrift") for d in days]), "csv", "t")
+    today = date(2026, 7, 5)
+    recurring.refresh(conn, today)
+    contract = recurring.list_contracts(conn, today)[0]
+    assert contract["next_date"] == expected[0]
+    assert [d.isoformat() for d in recurring.upcoming(contract, today, date(2026, 10, 31))] == expected
+
+
+def add_manual(conn, name, cents, anchor, **extra):
+    values = {"name": name, "amount_cents": cents, "interval": "monthly", "anchor_date": anchor, "status": "active",
+              "source": "manual", "created_at": "", "amount_locked": 1, **extra}
+    return conn.execute(f"INSERT INTO recurring({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                        list(values.values())).lastrowid
+
+
+@pytest.mark.parametrize("name", ["Miete", "Wohnung Musterstraße"])  # über den Namen bzw. nur über Betrag und Termin
+def test_manual_contract_without_match_text_is_not_counted_twice(conn, household, name):
+    contract = add_manual(conn, name, -100_000, "2026-12-01")
+    for _ in range(2):
+        recurring.refresh(conn, TODAY)
+        result = forecast.forecast(conn, 3, today=TODAY)
+        assert [m["fixed_cents"] for m in result["months"][1:]] == [-100_000] * 3
+        assert result["baseline"]["expense_cents"] == -60_000
+    assert conn.execute("SELECT COUNT(*) FROM transactions WHERE recurring_id = ?", (contract,)).fetchone()[0] == 8
+
+
+def test_manual_contract_leaves_confirmed_ones_alone(conn):
+    account = make_account(conn)
+    ingest.ingest(conn, account, statement(*monthly(date(2026, 1, 1), 12, 1, -20, "Verein A", "Spende")), "csv", "t")
+    recurring.refresh(conn, TODAY)
+    conn.execute("UPDATE recurring SET status = 'active'")
+    add_manual(conn, "Spende Verein B", -2_000, "2027-01-01")
+    recurring.refresh(conn, TODAY)
+    assert sorted((c["name"], c["status"], c["payment_count"]) for c in recurring.list_contracts(conn, TODAY)) == [
+        ("Spende Verein B", "active", 0), ("Verein A", "active", 12)]
+    # Der Erkennungstext sagt dagegen ausdrücklich, welche Umsätze gemeint sind.
+    conn.execute("UPDATE recurring SET match_text = 'verein a' WHERE source = 'manual'")
+    recurring.refresh(conn, TODAY)
+    assert sorted((c["name"], c["status"], c["payment_count"]) for c in recurring.list_contracts(conn, TODAY)) == [
+        ("Spende Verein B", "active", 12), ("Verein A", "ended", 0)]
+
+
+def test_clearing_the_match_text_releases_transactions(conn):
+    account = make_account(conn)
+    ingest.ingest(conn, account, statement(tx("2026-12-01", -50, "Laden"), tx("2026-12-05", -60, "Laden")), "csv", "t")
+    contract = add_manual(conn, "Unterricht", -20_000, "2026-12-01", match_text="laden")
+    recurring.refresh(conn, TODAY)
+    linked = "SELECT COUNT(*) FROM transactions WHERE recurring_id IS NOT NULL"
+    assert conn.execute(linked).fetchone()[0] == 2
+    conn.execute("UPDATE recurring SET match_text = '' WHERE id = ?", (contract,))
+    recurring.refresh(conn, TODAY)
+    assert conn.execute(linked).fetchone()[0] == 0
+    assert conn.execute("SELECT last_seen FROM recurring").fetchone()[0] is None
+
+
+def test_manual_contract_ends_with_its_end_date(conn):
+    add_manual(conn, "Kurs", -5_000, "2026-01-10", end_date="2026-12-10")
+    add_manual(conn, "Leasing", -9_000, "2026-01-10", end_date="2027-12-10")
+    assert {c["name"]: c["status"] for c in recurring.list_contracts(conn, TODAY)} == {"Kurs": "ended", "Leasing": "active"}
+
+
+# --- Durchschnitt für Budgets ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("first", "months", "average"), [
+    (date(2026, 8, 1), 3, 10_000), (date(2026, 11, 1), 1, 10_000), (date(2026, 10, 1), 2, 10_000)])
+def test_average_uses_only_months_with_data(conn, first, months, average):
+    account = make_account(conn)
+    count = 12 - first.month
+    ingest.ingest(conn, account, statement(*monthly(first, count, 1, -100, "REWE")), "csv", "t")
+    group = category_id(conn, "groceries_group")
+    conn.execute("INSERT INTO budgets(category_id, amount_cents) VALUES (?, 50000)", (group,))
+    result = reports.category_averages(conn, TODAY)
+    assert (result["months"], result["categories"][group]) == (months, average)
+    assert reports.budget_status(conn, TODAY)[0]["average_cents"] == average
+
+
+def test_average_ignores_a_partial_first_month(conn):
+    account = make_account(conn)
+    ingest.ingest(conn, account, statement(tx("2026-10-28", -5, "REWE"), tx("2026-11-10", -100, "REWE")), "csv", "t")
+    group = category_id(conn, "groceries_group")
+    assert reports.category_averages(conn, TODAY) == {"months": 1, "categories": {category_id(conn, "groceries"): 10_000, group: 10_000}}
+    assert reports.category_averages(conn, date(2026, 10, 30)) == {"months": 0, "categories": {}}

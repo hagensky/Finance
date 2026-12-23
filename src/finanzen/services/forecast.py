@@ -68,7 +68,8 @@ def baseline(conn: sqlite3.Connection, account_ids: list[int], today: date) -> d
               LEFT JOIN transactions p ON p.id = e.transfer_peer_id
              WHERE e.account_id IN ({marks}) AND e.excluded = 0
                AND e.booking_date >= ? AND e.booking_date < ?
-               AND (e.recurring_id IS NULL OR e.recurring_id IN (SELECT id FROM recurring WHERE status = 'ended'))""",
+               AND (e.recurring_id IS NULL OR e.recurring_id IN
+                    (SELECT id FROM recurring WHERE status = 'ended' AND ended_on IS NULL))""",
         (*account_ids, months[0].isoformat(), this_month.isoformat()),
     )
     liquid = set(account_ids)

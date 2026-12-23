@@ -21,26 +21,28 @@ export function Imports() {
   const send = async (nextFile, changes = {}) => {
     setBusy(true);
     setError(null);
-    const accountId = "account_id" in changes ? changes.account_id : preview?.account_id;
-    const mapping = changes.mapping || (nextFile === file ? preview?.mapping : null);
+    const same = nextFile === file;
+    const accountId = "account_id" in changes ? changes.account_id : same ? preview?.account_id : null;
+    // „Neues Konto“ bleibt gewählt, auch wenn die Datei zu einem bekannten Konto passt.
+    const newAccount = "account_id" in changes ? !changes.account_id : same && Boolean(preview?.new_account);
+    const mapping = changes.mapping || (same ? preview?.mapping : null);
     const form = new FormData();
     form.append("file", nextFile);
-    if (accountId && nextFile === file) form.append("account_id", accountId);
+    if (newAccount) form.append("new_account", "true");
+    else if (accountId) form.append("account_id", accountId);
     if (mapping) form.append("mapping", JSON.stringify(mapping));
     try {
-      const result = await api("/imports/preview", { form });
-      // „Neues Konto“ bleibt gewählt, auch wenn die Datei zu einem bekannten Konto passt.
-      setPreview({ ...result, account_id: changes.account_id === "" ? "" : result.account_id });
+      setPreview({ ...(await api("/imports/preview", { form })), new_account: newAccount });
       setFile(nextFile);
     } catch (e) { setError(e.message); }
     setBusy(false);
   };
   const close = () => { setFile(null); setPreview(null); setError(null); };
   const undo = async (item) => {
-    if (!(await confirmAction({ title: "Import zurücknehmen?", text: `${count(item.current_count, "Umsatz", "Umsätze")} aus „${item.label}“ werden entfernt. Vorher wird eine Sicherung angelegt.`, confirm: "Zurücknehmen" }))) return;
+    if (!(await confirmAction({ title: "Import zurücknehmen?", text: `Alles aus „${item.label}“ wird entfernt${item.current_count ? ` (${count(item.current_count, "Umsatz", "Umsätze")})` : ""}, auch der gemeldete Kontostand. Von Hand erfasste Umsätze, die der Import ergänzt hat, bekommen ihre alten Angaben zurück. Vorher wird eine Sicherung angelegt.`, confirm: "Zurücknehmen" }))) return;
     try {
-      const { deleted } = await api(`/imports/${item.id}`, { method: "DELETE" });
-      toast(`${count(deleted, "Umsatz", "Umsätze")} entfernt.`);
+      const { deleted, restored } = await api(`/imports/${item.id}`, { method: "DELETE" });
+      toast(`${count(deleted, "Umsatz", "Umsätze")} entfernt${restored ? `, ${count(restored, "eigener Eintrag", "eigene Einträge")} wiederhergestellt` : ""}.`);
       await Promise.all([reload(), reloadStore()]);
     } catch (e) { toast(e.message, { kind: "error" }); }
   };
@@ -60,7 +62,7 @@ export function Imports() {
       ${!history ? html`<${Spinner} />` : !history.length ? html`<p class="empty">Noch nichts importiert.</p>` : html`<div class="table-scroll"><table>
         <thead><tr><th>Zeitpunkt</th><th>Quelle</th><th>Konto</th><th class="num">Neu</th><th class="num">Schon vorhanden</th><th></th></tr></thead>
         <tbody>${history.map((i) => html`<tr key=${i.id}><td>${dateTimeDe(i.created_at)}</td><td>${i.label}</td><td>${i.account_name || "–"}</td><td class="num">${i.new_count}</td><td class="num">${i.duplicate_count}</td>
-          <td class="actions-cell">${i.current_count > 0 && html`<a class="button quiet small" style="border-color:transparent" href=${link("umsaetze", { import_id: i.id, period: "all" })}>Ansehen</a><button class="quiet small" onClick=${() => undo(i)}>Zurücknehmen</button>`}</td></tr>`)}</tbody></table></div>`}</section>`;
+          <td class="actions-cell">${i.current_count > 0 && html`<a class="button quiet small" style="border-color:transparent" href=${link("umsaetze", { import_id: i.id, period: "all" })}>Ansehen</a>`}${(i.current_count > 0 || i.has_balance > 0) && html`<button class="quiet small" onClick=${() => undo(i)}>Zurücknehmen</button>`}</td></tr>`)}</tbody></table></div>`}</section>`;
 }
 
 function Dropzone({ onFile, busy }) {
@@ -93,7 +95,7 @@ function Preview({ file, preview, busy, update, onClose, onDone }) {
     if (isNew) form.append("account_name", name);
     else form.append("account_id", preview.account_id);
     if (mapping) form.append("mapping", JSON.stringify(mapping));
-    form.append("skip", JSON.stringify(items.filter((i) => proposed(i) && !chosen(i)).map((i) => i.index)));
+    form.append("skip", JSON.stringify(items.filter((i) => !chosen(i)).map((i) => i.index)));
     form.append("force_new", JSON.stringify(items.filter((i) => !proposed(i) && chosen(i)).map((i) => i.index)));
     try { onDone(await api("/imports/commit", { form })); } catch (e) { setError(e.message); setSaving(false); }
   };

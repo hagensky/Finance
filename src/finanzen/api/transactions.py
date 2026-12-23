@@ -12,7 +12,7 @@ from .. import db
 from ..importers.base import RawTransaction
 from ..services.categorize import Categorizer, recategorize
 from ..services.ingest import insert_transaction
-from ..services.transfers import link_transfers
+from ..services.transfers import link_transfers, release_orphans
 from ..textnorm import counterparty_key
 from .deps import Accounts, Db, require, update_row
 
@@ -133,7 +133,8 @@ def _with_splits(conn, items: list[dict]) -> list[dict]:
     by_id = {t["id"]: t for t in items}
     for item in items:
         item["splits"] = []
-        item.pop("fingerprint", None)
+        for internal in ("fingerprint", "merged_original"):
+            item.pop(internal, None)
     if by_id:
         for split in conn.execute(
             f"""SELECT s.*, c.name AS category_name FROM transaction_splits s LEFT JOIN categories c ON c.id = s.category_id
@@ -213,6 +214,12 @@ def update_transaction(transaction_id: int, body: TransactionPatch, conn: Db) ->
         values["counterparty_key"] = counterparty_key(values["counterparty"])
     if "amount_cents" in values and values["amount_cents"] != current["amount_cents"]:
         conn.execute("DELETE FROM transaction_splits WHERE transaction_id = ?", (transaction_id,))
+    if current["source"] == "manual":
+        # Der Fingerabdruck muss zum Inhalt passen, sonst gilt eine spätere echte Buchung als schon vorhanden.
+        merged = {**dict(current), **values}
+        values["fingerprint"] = RawTransaction(
+            booking_date=date.fromisoformat(merged["booking_date"]),
+            **{k: merged[k] for k in ("amount_cents", "counterparty", "purpose", "end_to_end_ref")}).fingerprint
     update_row(conn, "transactions", transaction_id, values)
     return {"ok": True}
 
@@ -282,7 +289,11 @@ def set_splits(transaction_id: int, body: list[SplitIn], conn: Db) -> dict:
 def delete_transaction(transaction_id: int, conn: Db) -> dict:
     current = require(conn, "transactions", transaction_id, "Umsatz")
     if current["source"] != "manual":
-        conn.execute("INSERT INTO deleted_fingerprints(account_id, fingerprint) VALUES (?, ?)",
-                     (current["account_id"], current["fingerprint"]))
+        # Merken, damit der Umsatz weder aus derselben noch aus einer anderen Quelle zurückkommt.
+        columns = ("account_id, fingerprint, booking_date, amount_cents, counterparty, counterparty_iban, purpose, "
+                   "end_to_end_ref, source, origin")
+        conn.execute(f"INSERT INTO deleted_fingerprints({columns}) SELECT {columns} FROM transactions WHERE id = ?",
+                     (transaction_id,))
     conn.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
+    release_orphans(conn)
     return {"ok": True}
