@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -29,8 +30,10 @@ from .api import (
     tags,
     transactions,
 )
+from .api import demo as demo_routes
 from .banking.sync import SyncManager
 from .config import Config
+from .demo_space import DemoMiddleware, DemoSpace
 from .vault import Locked, Vault
 
 STATIC = Path(__file__).parent / "static"
@@ -58,6 +61,8 @@ def create_app(config: Config) -> FastAPI:
     app.state.vault = vault
     app.state.instance_id = app.state.quit = app.state.idle = None  # setzt desktop.py beim Start per Doppelklick
     app.state.sync = SyncManager(vault)
+    app.state.embedded = False  # Demo innerhalb der eigentlichen Anwendung
+    app.state.demo = DemoSpace(lambda folder: _demo_beside(app, folder)) if config.local_only and not config.demo else None
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -82,6 +87,8 @@ def create_app(config: Config) -> FastAPI:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
+    if app.state.demo:
+        app.add_middleware(DemoMiddleware, space=app.state.demo)
     # Schützt vor DNS-Rebinding: nur bekannte Hostnamen werden beantwortet.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.trusted_hosts)
 
@@ -99,7 +106,7 @@ def create_app(config: Config) -> FastAPI:
     async def conflict(_: Request, __: sqlite3.IntegrityError) -> JSONResponse:
         return JSONResponse({"detail": "Die Änderung passt nicht zu den vorhandenen Daten."}, 409)
 
-    for module in (auth_routes, accounts, assets, transactions, receipts, orders, categories, tags, planning, goals, imports, bank, system):
+    for module in (auth_routes, accounts, assets, transactions, receipts, orders, categories, tags, planning, goals, imports, bank, system, demo_routes):
         app.include_router(module.router)
 
     @app.get("/", include_in_schema=False)
@@ -109,3 +116,10 @@ def create_app(config: Config) -> FastAPI:
     app.mount("/", StaticFiles(directory=STATIC), name="static")
     return app
 
+
+def _demo_beside(main: FastAPI, folder: Path) -> FastAPI:
+    app = create_app(replace(main.state.config, data_dir=folder, demo=True))
+    app.state.embedded = True
+    # Beenden und Leerlauf gelten für das ganze Programm.
+    app.state.instance_id, app.state.quit, app.state.idle = main.state.instance_id, main.state.quit, main.state.idle
+    return app

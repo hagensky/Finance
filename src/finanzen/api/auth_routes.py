@@ -17,7 +17,7 @@ from .deps import Cfg, Db, OpenVault
 
 router = APIRouter(prefix="/api", tags=["Anmeldung"])
 RESTORE_AT_SETUP = "/api/setup/restore"
-PUBLIC_PATHS = {"/api/session", "/api/setup", "/api/login", "/api/recover", RESTORE_AT_SETUP, "/api/quit"}
+PUBLIC_PATHS = {"/api/session", "/api/setup", "/api/login", "/api/recover", RESTORE_AT_SETUP, "/api/quit", "/api/demo"}
 
 
 class Password(BaseModel):
@@ -74,7 +74,8 @@ def _guarded(request: Request, wrong: str, status: int = 401) -> Iterator[None]:
 def session(request: Request, config: Cfg, vault: OpenVault) -> dict:
     state = {"version": __version__, "demo": config.demo, "setup_required": False, "authenticated": True,
              "recovery_pending": False, "encrypts_on_login": False, "damaged": False, "backups": [],
-             "desktop": config.desktop, "instance": request.app.state.instance_id}
+             "desktop": config.desktop, "instance": request.app.state.instance_id,
+             "demo_offered": request.app.state.demo is not None, "embedded": request.app.state.embedded}
     if config.demo:
         return state
     if logged_in(request):

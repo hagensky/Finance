@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { Field, FormError, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, toast, useStore } from "../components.js";
+import { DemoButton, Field, FormError, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, toast, useStore } from "../components.js";
 import { fileSize, html, useApi, useForm, useState, useSubmit } from "../util.js";
 import { RestoreFields, backupLabel, useRestore } from "./login.js";
 
@@ -10,7 +10,7 @@ export function Settings() {
   if (!data) return html`<${Spinner} />`;
   return html`<${PageHead} title="Einstellungen" />
     <div class="grid"><div class="span-6 stack"><${Appearance} /><${LowBalance} value=${data.low_balance_cents} />${!session.demo && html`<${Password} /><${RecoveryKey} />`}</div>
-      <div class="span-6 stack"><${Backups} /><section class="card stack" style="gap:8px"><h2>Über diese Anwendung</h2><p class="muted">Version ${session.version}</p><p>Alle Daten liegen in <code>${data.data_dir}</code></p>
+      <div class="span-6 stack"><${Backups} />${session.demo_offered && html`<section class="card stack"><h2>Demo</h2><p>Alles gefahrlos ausprobieren, mit erfundenen Konten, einer simulierten Bank und Beispieldateien für den Import. Deine eigenen Daten bleiben davon getrennt.</p><div><${DemoButton} session=${session}>Demo öffnen<//></div></section>`}<section class="card stack" style="gap:8px"><h2>Über diese Anwendung</h2><p class="muted">Version ${session.version}</p><p>Alle Daten liegen in <code>${data.data_dir}</code></p>
         <p class="hint">Datenbank und Sicherungen sind verschlüsselt. Heruntergeladene Kontoauszüge und exportierte CSV-Dateien sind es nicht, sie schützt nur eine verschlüsselte Festplatte (BitLocker, FileVault, LUKS).</p></section></div></div>`;
 }
 

@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { Check, Field, FormError, Icon, Modal, Notice, PageHead, Spinner, confirmAction, toast, useStore } from "../components.js";
+import { Check, DemoButton, Field, FormError, Icon, Modal, Notice, PageHead, Spinner, confirmAction, toast, useStore } from "../components.js";
 import { addDays, dateTimeDe, html, link, today, useApi, useEffect, useForm, useState, useSubmit } from "../util.js";
 
 export function Bank() {
@@ -20,6 +20,8 @@ export function Bank() {
   return html`<${PageHead} title="Bankverbindung" text="Umsätze per FinTS direkt von der Bank abrufen. Die Anwendung kann nur lesen, Überweisungen sind im Programm gesperrt.">
       ${ready && !session.demo && html`<button class=${data.connections.length ? "" : "primary"} onClick=${() => setDialog(["edit"])}><${Icon} name="plus" />Bank hinzufügen</button>`}<//>
     ${!session.demo && html`<${ProductId} value=${data.product_id} onSaved=${reload} />`}
+    ${!ready && session.demo_offered && html`<section class="card demo-offer"><div><h2>Ohne Bankverbindung ausprobieren</h2><p class="muted">In der Demo spielst du einen Abruf mit einer simulierten Bank durch, samt Freigabe in der App. Deine eigenen Daten bleiben davon getrennt.</p></div>
+      <${DemoButton} session=${session} page="bank">Abruf ausprobieren<//></section>`}
     ${data.connections.map((c) => html`<section class="card" key=${c.id}>
       <header class="card-head"><div><h2>${c.name}</h2><p>${c.last_sync_at ? `Zuletzt abgerufen am ${dateTimeDe(c.last_sync_at)}` : "Noch nie abgerufen"}</p></div>
         <div class="row" style="gap:6px">${!session.demo && html`<button class="quiet small" onClick=${() => setDialog(["edit", c])}>Bearbeiten</button><button class="quiet small" onClick=${() => reset(c)}>Verfahren zurücksetzen</button>`}

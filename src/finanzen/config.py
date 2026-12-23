@@ -60,6 +60,11 @@ class Config:
     def trusted_hosts(self) -> list[str]:
         return [*LOCAL_HOSTS, *self.allowed_hosts]
 
+    @property
+    def local_only(self) -> bool:
+        """Nur auf diesem Rechner erreichbar. Dann lässt sich die Demo auch aus der Oberfläche öffnen, ganz ohne Anmeldung."""
+        return is_loopback(self.host) and not self.allowed_hosts and not self.https
+
     def validate(self) -> None:
         if self.demo and not is_loopback(self.host) and not os.environ.get("FINANZEN_DEMO_PUBLIC"):
             raise SystemExit(

@@ -135,7 +135,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .sidebar-foot { margin-top: auto; padding-top: 14px; display: grid; gap: 6px; }
 .badge { background: var(--sunken); color: var(--text-secondary); border-radius: 20px; padding: 0 8px; font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; }
 main { padding: 26px 30px 60px; max-width: 1480px; width: 100%; margin: 0 auto; display: grid; gap: 18px; align-content: start; }
-.demo-bar { background: var(--accent-soft); color: var(--text); padding: 7px 30px; font-size: 13px; }
+.demo-bar { background: var(--accent-soft); color: var(--text); padding: 7px 30px; font-size: 13px; display: flex; gap: 6px 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.demo-offer { display: flex; gap: 14px 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.demo-offer > div { flex: 1 1 320px; max-width: 72ch; }
 .page-head { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
 .page-head p { color: var(--text-secondary); margin-top: 3px; max-width: 72ch; }
 .page-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -320,6 +322,7 @@ dialog footer .left { margin-right: auto; }
 .login .card.wide { width: min(560px, 100%); }
 .login .quiet { justify-self: center; }
 .login-links { justify-content: center; }
+.login-demo { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 16px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .recovery-key { font-size: 18px; line-height: 1.8; text-align: center; letter-spacing: 0.02em; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; user-select: all; }
 .dropzone { border: 1.5px dashed var(--border-strong); border-radius: 11px; padding: 34px 20px; text-align: center; display: grid; gap: 8px; justify-items: center; background: var(--surface); }

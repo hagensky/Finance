@@ -185,7 +185,7 @@ def _fill_depot(conn: sqlite3.Connection, depot: int, today: date, rng: random.R
 
 
 def _explain_orders(conn: sqlite3.Connection, rng: random.Random) -> None:
-    """Dateien von PayPal und Amazon, passend zu den Umsätzen. Die jüngste PayPal-Zahlung bleibt offen."""
+    """Dateien von PayPal und Amazon, passend zu den Umsätzen. Die jeweils jüngste Zahlung bleibt offen, `demo_files` erklärt sie."""
     found = db.rows(conn.execute("SELECT id, booking_date, amount_cents, counterparty, purpose FROM transactions "
                                  "WHERE counterparty LIKE 'PayPal%' OR counterparty LIKE 'AMZN%' ORDER BY booking_date, id"))
     goods = {shop: item for shop, item, *_ in PAYPAL_SHOPS}
@@ -202,7 +202,7 @@ def _explain_orders(conn: sqlite3.Connection, rng: random.Random) -> None:
             amazon.append(RawOrder(reference, reference, day, t["amount_cents"], "Amazon",
                                    [OrderItem(n, a) for n, a in zip(names, amounts, strict=False)]))
     orders.store(conn, OrderFile("paypal", paypal[:-1]), "PayPal-Bericht.csv")
-    orders.store(conn, OrderFile("amazon", amazon), "Bestellungen.zip")
+    orders.store(conn, OrderFile("amazon", amazon[:-1]), "Bestellungen.zip")
 
 
 def _invoice(title: str, *lines: str) -> bytes:

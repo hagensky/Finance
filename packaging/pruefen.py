@@ -170,6 +170,34 @@ class Check:
 
     # --- Ablauf -----------------------------------------------------------------------------------
 
+    def try_demo(self, page: Page, url: str) -> None:
+        """Vor der Einrichtung in die Demo, dort eine Datei einlesen und Umsätze abrufen, dann zurück."""
+        page.goto(url)
+        page.get_by_role("button", name="Mit erfundenen Daten ausprobieren").click()
+        expect(page.get_by_text("Gesamtvermögen")).to_be_visible()
+        self.picture("demo", page)
+        page.get_by_role("link", name="Datei-Import").click()
+        page.get_by_role("listitem").filter(has_text="Girokonto der DKB").get_by_role("button", name="Einlesen").click()
+        page.get_by_role("button", name="5 Umsätze übernehmen").click()
+        expect(page.get_by_role("cell", name="DKB-Umsatzliste.csv")).to_be_visible()
+        self.done("Beispieldatei in der Demo eingelesen")
+        page.get_by_role("link", name="Bankverbindung").click()
+        page.get_by_role("button", name="Jetzt abrufen").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name="Abrufen", exact=True).click()
+        expect(dialog.get_by_text("3 neu", exact=True)).to_be_visible(timeout=20_000)
+        dialog.locator("footer").get_by_role("button", name="Schließen").click()
+        self.done("Abruf mit der simulierten Bank")
+        page.get_by_role("button", name="Von vorn beginnen").click()
+        page.get_by_role("dialog").get_by_role("button", name="Von vorn beginnen").click()
+        page.get_by_role("link", name="Datei-Import").click()
+        expect(page.get_by_role("cell", name="Demodaten").first).to_be_visible()
+        expect(page.get_by_role("cell", name="DKB-Umsatzliste.csv")).to_have_count(0)
+        page.get_by_role("link", name="Demo verlassen").click()
+        expect(page.get_by_role("heading", name="Willkommen")).to_be_visible()
+        assert not (self.data / "finanzen.db").exists()
+        self.done("Demo neu begonnen und verlassen, eigene Daten unberührt")
+
     def first_steps(self, page: Page, url: str) -> None:
         page.goto(url)
         expect(page.get_by_role("heading", name="Willkommen")).to_be_visible()
@@ -252,6 +280,7 @@ class Check:
             assert len(self.shortcuts()) == 3, self.shortcuts()
         else:
             url = self.start_and_wait()
+        self.try_demo(page, url)
         self.first_steps(page, url)
         self.use(page)
         second = self.start()

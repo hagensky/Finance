@@ -28,7 +28,15 @@ Nach der Installation öffnet sich Finanzen in deinem Browser. Es läuft trotzde
 
 Ziehst du von einem anderen Rechner um, wähle statt eines Passworts **Ich habe schon eine Sicherung**.
 
-Erst einmal nur umsehen? Im Startmenü gibt es im Ordner „Finanzen“ auch **Finanzen ausprobieren**, mit erfundenen Daten.
+### Erst einmal nur ausprobieren
+
+Auf der Startseite gibt es unten **Mit erfundenen Daten ausprobieren**, später findest du die Demo unter „Einstellungen“. Dafür brauchst du weder ein Passwort noch eine Bankverbindung.
+
+- Konten, Umsätze, Verträge, Budgets und Sparziele sind schon da. Du kannst alles ändern und löschen.
+- Unter „Bankverbindung“ spielst du einen Abruf mit einer simulierten Bank durch.
+- Unter „Datei-Import“ liegen Beispieldateien der DKB, einer anderen Bank, von PayPal und von Amazon bereit.
+
+Die Demo ist von deinen eigenen Daten getrennt. Mit **Demo verlassen** oben rechts kommst du zurück, **Von vorn beginnen** stellt den Anfangszustand her. Beim Beenden des Programms wird sie verworfen.
 
 ## Im Alltag
 

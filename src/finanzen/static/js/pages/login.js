@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { Check, Field, FormError, Icon, Notice } from "../components.js";
+import { Check, DemoButton, Field, FormError, Icon, Notice } from "../components.js";
 import { html, useForm, useState, useSubmit } from "../util.js";
 
 const MISMATCH = "Die beiden Passwörter stimmen nicht überein.";
@@ -20,14 +20,14 @@ export function Login({ session, onDone, onQuit }) {
   const back = () => setView(null);
   if (view === "restore") return html`<${RestoreAtSetup} onDone=${onDone} onBack=${back} />`;
   if (session.damaged) return html`<${Damaged} backups=${session.backups} onDone=${onDone} onQuit=${onQuit} />`;
-  if (session.setup_required) return html`<${Setup} onDone=${onDone} onRestore=${() => setView("restore")} onQuit=${onQuit} />`;
+  if (session.setup_required) return html`<${Setup} session=${session} onDone=${onDone} onRestore=${() => setView("restore")} onQuit=${onQuit} />`;
   if (view === "forgotten") return html`<${Forgotten} onDone=${onDone} onBack=${back} />`;
   return html`<${SignIn} encrypts=${session.encrypts_on_login} onDone=${onDone} onForgotten=${() => setView("forgotten")} onQuit=${onQuit} />`;
 }
 
 const QuitButton = ({ onQuit }) => onQuit && html`<button type="button" class="quiet" onClick=${onQuit}><${Icon} name="power" />Beenden</button>`;
 
-function Setup({ onDone, onRestore, onQuit }) {
+function Setup({ session, onDone, onRestore, onQuit }) {
   const { values, field } = useForm({ password: "", repeat: "" });
   const { busy, error, submit } = useSubmit(async () => {
     if (values.password !== values.repeat) throw new Error(MISMATCH);
@@ -41,6 +41,7 @@ function Setup({ onDone, onRestore, onQuit }) {
     <${FormError} error=${error} />
     <button class="primary" disabled=${busy}>${busy ? "Einen Moment …" : "Passwort festlegen"}</button>
     <div class="row login-links"><button type="button" class="quiet" onClick=${onRestore}>Ich habe schon eine Sicherung</button><${QuitButton} onQuit=${onQuit} /></div>
+    ${session.demo_offered && html`<div class="login-demo"><p><strong>Erst einmal nur umsehen?</strong> Das geht ohne Passwort und ohne Bankverbindung.</p><${DemoButton} session=${session} /></div>`}
   <//>`;
 }
 

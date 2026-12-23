@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { Icon, Notice, Overlays, Spinner, Store, toast } from "./components.js";
+import { Icon, Notice, Overlays, Spinner, Store, confirmAction, toast } from "./components.js";
 import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary, useState } from "./util.js";
 import { Login, RenewRecoveryKey, ShowRecoveryKey } from "./pages/login.js";
 import { Dashboard } from "./pages/dashboard.js";
@@ -52,6 +52,12 @@ function Page({ component: Component, params }) {
   return html`<${Component} params=${params} />`;
 }
 
+/** Die Demo innerhalb der Anwendung neu anlegen. Zuständig ist die eigentliche Anwendung, eine Ebene höher. */
+async function startOver() {
+  if (!(await confirmAction({ title: "Demo von vorn beginnen?", text: "Alles, was du in der Demo geändert hast, wird verworfen. Deine eigenen Daten sind davon nicht betroffen.", confirm: "Von vorn beginnen" }))) return;
+  try { await api("/demo", { body: { fresh: true }, base: "../api" }); location.hash = ""; location.reload(); } catch (e) { toast(e.message, { kind: "error" }); }
+}
+
 function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const [route, setRoute] = useState(readRoute);
   const [shared, setShared] = useState(null);
@@ -68,7 +74,7 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const current = [...PAGES, ...ADMIN, ...ACCOUNT_PAGES].find((p) => p[0] === route.page) || PAGES[0];
   const marked = ACCOUNT_PAGES.includes(current) ? "konten" : current[0];
   useEffect(() => {
-    document.title = `${current[1]} · Finanzen`;
+    document.title = `${current[1]} · Finanzen${session.demo ? " (Demo)" : ""}`;
     scrollTo(0, 0);
   }, [current[0]]);
 
@@ -84,7 +90,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
           ${onQuit && html`<button class="quiet" onClick=${onQuit}><${Icon} name="power" />Beenden</button>`}</div>`}
       </nav>
       <div>
-        ${session.demo && html`<div class="demo-bar"><strong>Demo-Modus:</strong> Alle Personen, Konten und Umsätze sind erfunden. Änderungen werden beim Beenden verworfen.</div>`}
+        ${session.demo && html`<div class="demo-bar"><span><strong>Demo:</strong> Alles hier ist erfunden${session.embedded ? " und getrennt von deinen Daten" : ""}. Änderungen werden beim Beenden verworfen.</span>
+          ${session.embedded && html`<span class="row"><button class="link" onClick=${startOver}>Von vorn beginnen</button><a class="button small" href="../">Demo verlassen</a></span>`}</div>`}
         <main>${shared ? html`<${Page} key=${`${current[0]}${marked === "konten" ? route.params.id || "" : ""}`} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
       </div>
     </div>

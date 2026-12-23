@@ -1,6 +1,7 @@
 // Wiederverwendbare Bausteine der Oberfläche.
+import { api } from "./api.js";
 import {
-  PERIODS, centsToInput, createContext, html, parseEuro, periodRange, today, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  PERIODS, centsToInput, createContext, html, link, parseEuro, periodRange, today, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from "./util.js";
 
 /** Was fast jede Seite braucht: {accounts, categories, tags, taxTypes, reload, session} */
@@ -299,6 +300,19 @@ export function resolvePeriod({ period, from, to }) {
   if (period === "all") return ["", ""];
   if (period !== "custom") return periodRange(period);
   return from && to && from <= to ? [from, to] : null;
+}
+
+/** Öffnet die Demo mit erfundenen Daten, getrennt von den eigenen. Erscheint nur, wo es sie gibt. `page` ist die Seite, mit der sie beginnt. */
+export function DemoButton({ session, page = "", class: extra = "", children = "Mit erfundenen Daten ausprobieren" }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  if (!session.demo_offered) return null;
+  const open = async () => {
+    setBusy(true);
+    try { await api("/demo", { method: "POST" }); location.href = `demo/${link(page)}`; } catch (e) { setError(e.message); }
+    setBusy(false);
+  };
+  return html`<${FormError} error=${error} /><button type="button" class=${extra} disabled=${busy} onClick=${open}>${busy ? "Demo wird vorbereitet …" : children}</button>`;
 }
 
 export const PageHead = ({ title, text, children }) => html`<header class="page-head"><div><h1>${title}</h1>${text && html`<p>${text}</p>`}</div>

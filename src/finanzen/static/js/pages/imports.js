@@ -14,7 +14,7 @@ const STATES = {
 
 export function Imports() {
   const { data: history, reload } = useApi("/imports");
-  const { reload: reloadStore } = useStore();
+  const { session, reload: reloadStore } = useStore();
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
@@ -72,6 +72,7 @@ export function Imports() {
     <${FormError} error=${error} />
     ${orders ? html`<${OrderPreview} key=${`${orders.file.name}${orders.provider}`} ...${orders} onClose=${close} onDone=${ordersDone} onStatement=${() => send(orders.file, { as_statement: true })} />`
     : preview ? html`<${Preview} key=${file.name} file=${file} preview=${preview} busy=${busy} update=${(changes) => send(file, changes)} onClose=${close} onDone=${done} onOrders=${(provider) => { const from = file; close(); setOrders({ file: from, provider }); }} />` : html`<${Dropzone} busy=${busy} onFile=${send} />
+      ${session.demo && html`<${SampleFiles} busy=${busy} onFile=${send} onError=${setError} />`}
       <details class="card"><summary>So kommst du bei der DKB an die Datei</summary><ol style="margin-top:10px">
         <li>Im Browser bei der DKB anmelden und das Konto oder die Karte öffnen.</li><li>Zeitraum wählen, dann bei den Umsätzen auf „Export“ oder das Download-Symbol gehen und CSV wählen.</li>
         <li>Die Datei hier ablegen. Überschneidungen mit früheren Importen sind unproblematisch, Doppeltes wird erkannt.</li></ol></details><${OrderHelp} />`}
@@ -81,6 +82,17 @@ export function Imports() {
         <thead><tr><th>Zeitpunkt</th><th>Quelle</th><th>Konto</th><th class="num">Neu</th><th class="num">Schon vorhanden</th><th></th></tr></thead>
         <tbody>${history.map((i) => html`<tr key=${i.id}><td>${dateTimeDe(i.created_at)}</td><td>${i.label}</td><td>${i.account_name || "–"}</td><td class="num">${i.new_count}</td><td class="num">${i.duplicate_count}</td>
           <td class="actions-cell">${i.current_count > 0 && html`<a class="button quiet small" style="border-color:transparent" href=${link("umsaetze", { import_id: i.id, period: "all" })}>Ansehen</a>`}${(i.current_count > 0 || i.has_balance > 0) && html`<button class="quiet small" onClick=${() => undo(i)}>Zurücknehmen</button>`}</td></tr>`)}</tbody></table></div>`}</section>`;
+}
+
+/** Nur in der Demo: erfundene Dateien, die zu ihren Konten passen. */
+function SampleFiles({ busy, onFile, onError }) {
+  const { data } = useApi("/demo/files");
+  const read = async (name) => {
+    try { onFile(new File([await (await fetch(`api/demo/files/${name}`)).blob()], name)); } catch { onError("Die Beispieldatei ließ sich nicht laden."); }
+  };
+  return html`<section class="card"><header class="card-head"><div><h2>Beispieldateien</h2><p>Erfunden und passend zu den Konten der Demo. Heruntergeladen kannst du sie auch selbst oben ablegen.</p></div></header>
+    <ul class="simple-list">${(data || []).map((f) => html`<li key=${f.name}><div class="grow">${f.title}<span class="hint">${f.text}</span></div>
+      <a href=${`api/demo/files/${f.name}`} download>Herunterladen</a><button class="small" disabled=${busy} onClick=${() => read(f.name)}>Einlesen</button></li>`)}</ul></section>`;
 }
 
 function Dropzone({ onFile, busy }) {

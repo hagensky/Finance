@@ -1,5 +1,5 @@
 import { BarList, ChartCard, ColumnChart, EXPENSE, INCOME, LineChart, Meter } from "../charts.js";
-import { AccountFilter, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, resolvePeriod, useStore } from "../components.js";
+import { AccountFilter, DemoButton, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, resolvePeriod, useStore } from "../components.js";
 import {
   accountLink, count, dateDe, dateShort, eur, eur0, go, html, link, monthEnd, monthLong, monthName, percent, query, replaceRoute, signed,
   today, useApi, weekday,
@@ -10,9 +10,10 @@ import { GoalLine } from "./goals.js";
 
 export function Dashboard({ params }) {
   const { data: board, error } = useApi("/dashboard");
+  const { session } = useStore();
   if (error) return html`<${Notice} kind="error">${error}<//>`;
   if (!board) return html`<${Spinner} />`;
-  if (!board.accounts.length) return html`<${Welcome} />`;
+  if (!board.accounts.length) return html`<${Welcome} session=${session} />`;
   return html`<${PageHead} title="Übersicht"><a class="button" href=${link("bank")}><${Icon} name="bank" />Umsätze abrufen</a><//>
     <${Notices} board=${board} />
     <div class="grid">
@@ -25,7 +26,7 @@ export function Dashboard({ params }) {
     <${PeriodSection} params=${params} />`;
 }
 
-const Welcome = () => html`<${PageHead} title="Willkommen" text="Noch sind keine Konten angelegt. Es gibt drei Wege, die sich beliebig kombinieren lassen." />
+const Welcome = ({ session }) => html`<${PageHead} title="Willkommen" text="Noch sind keine Konten angelegt. Es gibt drei Wege, die sich beliebig kombinieren lassen." />
   <div class="grid">
     ${[
       ["bank", "bank", "DKB verbinden", "Konten und Umsätze per FinTS direkt abrufen. Dafür ist einmalig eine kostenlose Registrierungsnummer nötig."],
@@ -33,7 +34,8 @@ const Welcome = () => html`<${PageHead} title="Willkommen" text="Noch sind keine
       ["konten", "wallet", "Konto von Hand anlegen", "Für Bargeld, Depots, Kredite oder Konten ohne Schnittstelle."],
     ].map(([page, icon, title, text]) => html`<section class="card span-4 stack" key=${page}><h2 class="row"><${Icon} name=${icon} />${title}</h2>
       <p class="muted">${text}</p><div><a class="button primary" href=${link(page)}>${title}</a></div></section>`)}
-  </div>`;
+  </div>
+  ${session.demo_offered && html`<section class="card demo-offer"><div><h2>Erst einmal nur umsehen?</h2><p class="muted">In der Demo sind Konten, Umsätze und eine simulierte Bank schon eingerichtet. Deine eigenen Daten bleiben davon getrennt.</p></div><${DemoButton} session=${session} /></section>`}`;
 
 function Notices({ board }) {
   const items = [

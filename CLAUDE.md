@@ -32,6 +32,7 @@ uv run ruff check src tests
   - `amortization.py`: Tilgungsplan ohne Datenbank, `loans.py` wendet ihn auf Kreditkonten an.
 - `src/finanzen/api/`: dünne HTTP-Schicht
 - `src/finanzen/desktop.py`: Start per Doppelklick ohne Konsole. `instance.py` sorgt für höchstens eine laufende Anwendung je Datenverzeichnis, `server.py` für Bereitschaft und Beenden.
+- `src/finanzen/demo.py`: erfundene Daten und simulierte Bank, `demo_files.py` passende Beispieldateien für den Import. `demo_space.py` hängt die Demo als zweite, vollständig getrennte Anwendung unter `/demo/` ein. Adressen im Frontend deshalb immer relativ. Im Serverbetrieb gibt es sie nicht, weil sie keine Anmeldung hat.
 - `packaging/`: Installationsprogramm für Windows (PyInstaller, Inno Setup). `.github/workflows/windows.yml` baut es und spielt es mit `pruefen.py` auf echtem Windows durch.
 - `src/finanzen/static/`: Oberfläche ohne Build-Schritt (Preact + htm als eine mitgelieferte Datei)
 

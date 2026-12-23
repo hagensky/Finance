@@ -34,7 +34,8 @@ def test_everything_needs_login(anonymous):
 
 
 def test_all_api_routes_are_protected(anonymous):
-    public = {"/api/session", "/api/setup", "/api/login", "/api/recover", "/api/setup/restore", "/api/quit"}
+    public = {"/api/session", "/api/setup", "/api/login", "/api/recover", "/api/setup/restore", "/api/quit",
+              "/api/demo"}  # legt nur erfundene Daten an, siehe test_demo.py
     paths = {r.path for r in anonymous.app.routes if getattr(r, "path", "").startswith("/api/")}
     paths |= {r.path for router in anonymous.app.routes for r in getattr(getattr(router, "original_router", None), "routes", [])}
     assert len(paths) > 20
