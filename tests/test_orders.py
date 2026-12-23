@@ -9,6 +9,7 @@ import pytest
 import samples
 from conftest import category_id, make_account, statement, tx
 
+from finanzen import db
 from finanzen.importers import StatementError
 from finanzen.importers import orders as files
 from finanzen.services import ingest, orders, reports
@@ -207,6 +208,19 @@ def test_rejected_payment_is_not_offered_again(conn):
     orders.ignore(conn, question["order_ids"])
     orders.store(conn, file, "x")
     assert orders.unclear(conn) == [] and {r[0] for r in conn.execute("SELECT merchant FROM transactions")} == {""}
+
+
+def test_reject_after_an_upgrade(config, monkeypatch):
+    """Datenbank mit Migration 3, die "Keiner davon" noch nicht je Kombination kannte."""
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", db.MIGRATIONS[:3])
+        db.init_db(config.db_path)
+    db.init_db(config.db_path)
+    with db.session(config.db_path) as conn:
+        bank(conn, make_account(conn), tx("2026-12-03", -5, "PayPal", "eins"), tx("2026-12-05", -5, "PayPal", "zwei"))
+        orders.store(conn, paypal(("A", "2026-12-02", -5, "Alpha")), "x")
+        orders.ignore(conn, orders.unclear(conn)[0]["order_ids"])
+        assert orders.unclear(conn) == []
 
 
 def test_collective_booking_is_split_by_rules(conn):
