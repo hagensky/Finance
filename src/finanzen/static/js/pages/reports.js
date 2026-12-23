@@ -1,17 +1,35 @@
 import { ChartCard, ColumnChart, EXPENSE, INCOME } from "../charts.js";
-import { AccountFilter, Notice, PageHead, PeriodFilter, Spinner, resolvePeriod } from "../components.js";
+import { AccountFilter, Notice, PageHead, PeriodFilter, Segmented, Spinner, resolvePeriod } from "../components.js";
+import { TagReport } from "./tags.js";
+import { TaxReport } from "./tax.js";
+import { YearComparison } from "./years.js";
 import { eur, eur0, euros, go, html, monthEnd, monthLong, monthTick, query, replaceRoute, signed, useApi, useState } from "../util.js";
 
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 
+const VIEWS = {
+  "": ["Monate", Months, "Alle Kategorien über die Monate. Eine Zeile anklicken zeigt ihren Verlauf, ein Betrag die Umsätze dahinter."],
+  jahre: ["Jahresvergleich", YearComparison, "Ein Jahr gegen das Vorjahr. Ein Betrag zeigt die Umsätze dahinter."],
+  schlagwoerter: ["Schlagwörter", TagReport, "Was ein Urlaub, ein Projekt oder ein Anlass gekostet hat, über alle Kategorien und Konten."],
+  steuer: ["Steuer", TaxReport, "Umsätze mit Steuer-Merker, nach Art gesammelt für die Steuererklärung."],
+};
+
 export function Reports({ params }) {
+  const view = VIEWS[params.ansicht] ? params.ansicht : "";
+  const [, View, text] = VIEWS[view];
+  const choose = (next) => replaceRoute("auswertung", { ansicht: next, accounts: params.accounts });
+  return html`<${PageHead} title="Auswertung" text=${text} />
+    <div class="filters"><${Segmented} label="Ansicht" value=${view} onChange=${choose} options=${Object.entries(VIEWS).map(([id, [name]]) => [id, name])} /></div>
+    <${View} key=${view} params=${params} />`;
+}
+
+function Months({ params }) {
   const period = { period: params.period || "12m", from: params.from || "", to: params.to || "" };
   const accounts = params.accounts || "";
   const set = (changes) => replaceRoute("auswertung", { ...period, accounts, ...changes });
   const range = resolvePeriod(period);
   const { data, error, loading } = useApi(range && `/reports/matrix${query({ from: range[0], to: range[1], accounts })}`);
-  return html`<${PageHead} title="Auswertung" text="Alle Kategorien über die Monate. Eine Zeile anklicken zeigt ihren Verlauf, ein Betrag die Umsätze dahinter." />
-    <div class="filters"><${PeriodFilter} value=${period} onChange=${set} /><${AccountFilter} value=${accounts} onChange=${(v) => set({ accounts: v })} /></div>
+  return html`<div class="filters"><${PeriodFilter} value=${period} onChange=${set} /><${AccountFilter} value=${accounts} onChange=${(v) => set({ accounts: v })} /></div>
     ${error && html`<${Notice} kind="error">${error}<//>`}
     ${data ? html`<${Matrix} data=${data} loading=${loading} range=${range} accounts=${accounts} />` : !error && html`<${Spinner} />`}`;
 }

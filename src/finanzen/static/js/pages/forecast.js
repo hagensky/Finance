@@ -1,8 +1,9 @@
 import { api } from "../api.js";
 import { ChartCard, LineChart } from "../charts.js";
-import { AccountFilter, Field, Icon, MoneyInput, Notice, PageHead, Segmented, Spinner, Stat, confirmAction, toast, useStore } from "../components.js";
+import { AccountFilter, Field, Icon, MoneyInput, Notice, PageHead, Segmented, Spinner, Stat, confirmAction, toast } from "../components.js";
 import { addDays, count, dateDe, eur0, html, monthLong, monthStart, query, replaceRoute, signed, today, useApi, useDebounced, useState } from "../util.js";
 import { ContractForm } from "./contracts.js";
+import { Seasonal } from "./seasonal.js";
 
 const HISTORY_MONTHS = 3;
 
@@ -34,6 +35,7 @@ export function Forecast({ params }) {
   const average = net.length ? net.reduce((s, m) => s + m.net_cents, 0) / net.length : 0;
   const eventsOn = new Map();
   data.events.forEach((e) => eventsOn.set(e.date, [...(eventsOn.get(e.date) || []), e]));
+  const seasonal = data.seasonal.length > 0;
   const planned = data.events.filter((e) => e.planned && e.recurring_id);
   const series = [
     { label: "Bisher", color: "var(--series-1)", points: history },
@@ -78,14 +80,15 @@ export function Forecast({ params }) {
       </div></section>
     <div class="grid">
       <section class="card span-12" aria-busy=${loading}><header class="card-head"><h2>Monat für Monat</h2></header>
-        <div class="table-scroll"><table><thead><tr><th>Monat</th><th class="num">Regelmäßig ein</th><th class="num">Regelmäßig aus</th><th class="num">Variabel</th><th class="num">Geplant</th><th class="num">Sparen</th><th class="num">Saldo</th><th class="num">Monatsende</th></tr></thead>
+        <div class="table-scroll"><table><thead><tr><th>Monat</th><th class="num">Regelmäßig ein</th><th class="num">Regelmäßig aus</th><th class="num">Variabel</th>${seasonal && html`<th class="num">Saisonal</th>`}<th class="num">Geplant</th><th class="num">Sparen</th><th class="num">Saldo</th><th class="num">Monatsende</th></tr></thead>
           <tbody>${data.months.map((m) => html`<tr key=${m.month}><td>${monthLong(m.month)}${m.partial && html`<span class="hint">ab morgen</span>`}</td>
-            ${[m.income_cents, m.fixed_cents, m.variable_cents, m.planned_cents, m.saving_cents].map((v, i) => html`<td class=${`num ${v ? "" : "muted"}`} key=${i}>${v ? eur0(v) : "–"}</td>`)}
+            ${[m.income_cents, m.fixed_cents, m.variable_cents, ...(seasonal ? [m.seasonal_cents] : []), m.planned_cents, m.saving_cents].map((v, i) => html`<td class=${`num ${v ? "" : "muted"}`} key=${i}>${v ? eur0(v) : "–"}</td>`)}
             <td class=${`num ${m.net_cents > 0 ? "positive" : ""}`}>${signed(m.net_cents, eur0)}</td><td class="num"><strong>${eur0(m.end_balance_cents)}</strong></td></tr>`)}</tbody></table></div></section>
       <section class="card span-6"><header class="card-head"><div><h2>Geplante Zahlungen</h2><p>Einmaliges wie Urlaub, Reparatur oder Bonus.</p></div></header>
           ${planned.length ? html`<ul class="simple-list">${planned.map((e) => html`<li key=${e.recurring_id}><time>${dateDe(e.date)}</time><span class="grow">${e.name}</span><span class="num">${signed(e.amount_cents)}</span>
             <button class="quiet icon-only" aria-label=${`${e.name} löschen`} onClick=${() => remove(e)}><${Icon} name="close" /></button></li>`)}</ul>` : html`<p class="empty">Noch nichts eingeplant.</p>`}</section>
       <${Basis} base=${data.baseline} events=${data.events} />
+      <${Seasonal} onChanged=${reload} />
     </div>
     ${planning && html`<${ContractForm} once onClose=${() => setPlanning(null)} onSaved=${reload} />`}`;
 }

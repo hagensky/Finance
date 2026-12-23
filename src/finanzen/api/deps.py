@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import Depends, HTTPException, Query, Request
+from fastapi import Depends, HTTPException, Query, Request, Response
 from sqlcipher3 import dbapi2 as sqlite3
 
 from ..config import Config
+from ..services.marks import TAX_TYPES
 from ..vault import Vault
 
 
@@ -44,6 +45,28 @@ def account_filter(accounts: Annotated[str, Query(description="Konto-IDs, durch 
 
 
 Accounts = Annotated[list[int] | None, Depends(account_filter)]
+
+
+TaxType = Literal[tuple(TAX_TYPES)]
+
+
+# --- CSV-Dateien zum Herunterladen ------------------------------------------------------------------
+
+
+def csv_safe(text: str) -> str:
+    """Tabellenprogramme führen Zellen mit =, +, - oder @ am Anfang als Formel aus."""
+    return f"'{text}" if text[:1] in ("=", "+", "-", "@", "\t") else text
+
+
+def csv_amount(cents: int) -> str:
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100},{abs(cents) % 100:02d}"
+
+
+def csv_download(text: str, filename: str) -> Response:
+    # Das Zeichen am Anfang sagt Excel, dass die Datei UTF-8 ist.
+    return Response("\ufeff" + text, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 def require(conn: sqlite3.Connection, table: str, row_id: int, label: str) -> sqlite3.Row:

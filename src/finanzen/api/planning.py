@@ -40,6 +40,18 @@ def report_matrix(conn: Db, start: FromDate, end: ToDate, accounts: Accounts) ->
     return reports.matrix(conn, start, end, accounts)
 
 
+@router.get("/reports/years")
+def report_years(conn: Db, accounts: Accounts, year: Annotated[int | None, Query(ge=1991, le=2100)] = None) -> dict:
+    today = date.today()
+    return reports.year_comparison(conn, min(year or today.year, today.year), accounts, today)
+
+
+@router.get("/reports/tags")
+def report_tags(conn: Db, start: FromDate, end: ToDate, accounts: Accounts) -> list[dict]:
+    _check_range(start, end)
+    return reports.tags(conn, start, end, accounts)
+
+
 @router.get("/reports/balance")
 def report_balance(conn: Db, start: FromDate, end: ToDate, accounts: Accounts) -> dict:
     _check_range(start, end)

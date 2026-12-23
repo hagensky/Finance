@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from .. import db
-from ..importers import ParsedStatement, StatementError, generic_csv, parse_file
+from ..importers import ParsedStatement, StatementError, generic_csv, orders, parse_file
 from ..importers.base import decode
 from ..services import ingest, recurring
 from ..services.backup import create_backup
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/imports", tags=["Import"])
 MAX_BYTES = 20 * 1024 * 1024
 
 
-def _read(file: UploadFile) -> bytes:
+def read_upload(file: UploadFile) -> bytes:
     data = file.file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "Die Datei ist größer als 20 MB.")
@@ -65,9 +65,15 @@ def list_imports(conn: Db) -> list[dict]:
 
 @router.post("/preview")
 def preview(conn: Db, file: Annotated[UploadFile, File()], account_id: Annotated[int | None, Form()] = None,
-            mapping: Annotated[str, Form()] = "", new_account: Annotated[bool, Form()] = False) -> dict:
-    """Datei auswerten, ohne etwas zu speichern. `new_account`: nicht mit einem bekannten Konto vergleichen."""
-    data = _read(file)
+            mapping: Annotated[str, Form()] = "", new_account: Annotated[bool, Form()] = False,
+            as_statement: Annotated[bool, Form()] = False) -> dict:
+    """Datei auswerten, ohne etwas zu speichern. `new_account`: nicht mit einem bekannten Konto vergleichen.
+
+    Dateien von PayPal und Amazon liest `/api/orders`, außer `as_statement` verlangt sie als eigenes Konto.
+    """
+    data = read_upload(file)
+    if not as_statement and not mapping and (provider := orders.detect(data)):
+        return {"provider": provider}
     statement, used_mapping = _parse(conn, data, file.filename or "", _mapping(mapping))
     result: dict = {"format": statement.format if statement else "CSV", "mapping": None, "table": None, "items": []}
     if used_mapping:
@@ -100,7 +106,7 @@ def preview(conn: Db, file: Annotated[UploadFile, File()], account_id: Annotated
 def commit(conn: Db, vault: OpenVault, file: Annotated[UploadFile, File()], account_id: Annotated[int | None, Form()] = None,
            account_name: Annotated[str, Form()] = "", mapping: Annotated[str, Form()] = "",
            skip: Annotated[str, Form()] = "[]", force_new: Annotated[str, Form()] = "[]") -> dict:
-    data = _read(file)
+    data = read_upload(file)
     chosen_mapping = _mapping(mapping)
     statement, used_mapping = _parse(conn, data, file.filename or "", chosen_mapping)
     if statement is None:

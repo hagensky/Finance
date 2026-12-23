@@ -1,4 +1,5 @@
 import json
+import threading
 from datetime import date
 
 import pytest
@@ -361,7 +362,7 @@ def test_reports_reject_reversed_range(filled):
 def test_demo_mode_works_without_login(tmp_path):
     with TestClient(create_app(Config(data_dir=tmp_path, demo=True)), base_url="http://localhost", headers={"X-Finanzen": "1"}) as demo:
         board = demo.get("/api/dashboard").json()
-        assert len(board["accounts"]) == 5 and board["gaps"] == []
+        assert len(board["accounts"]) == 6 and board["gaps"] == []
         assert demo.get("/api/forecast").json()["points"]
         assert not (tmp_path / "finanzen.db").exists()
 
@@ -438,6 +439,57 @@ def test_upgrade_from_the_first_schema(config, monkeypatch):
         undone = ingest.undo_import(conn, 2)
         assert (undone.deleted, undone.restored) == (1, 1)
         assert [tuple(r) for r in conn.execute("SELECT id, source FROM transactions ORDER BY id")] == [(1, "csv"), (3, "manual")]
+
+
+def test_existing_database_is_upgraded(config, monkeypatch):
+    """Fassung 0.1.0 (Migration 2) mit Daten: Kategorien, Regeln und Aufteilungen bleiben, wie sie waren."""
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", db.MIGRATIONS[:2])
+        db.init_db(config.db_path)
+    raw = db.connect(config.db_path)
+    raw.executescript("""
+        INSERT INTO accounts(id, name, type, created_at) VALUES (1, 'Giro', 'giro', 'x');
+        INSERT INTO categories(id, name, kind) VALUES (1, 'Essen', 'expense'), (2, 'Haushalt', 'expense');
+        INSERT INTO rules(id, field, match_type, pattern, category_id, created_at) VALUES (7, 'any', 'contains', 'REWE', 1, 'x');
+        INSERT INTO transactions(id, account_id, booking_date, amount_cents, counterparty, category_id, category_source, fingerprint, source, created_at)
+            VALUES (1, 1, '2026-12-01', -1000, 'REWE', 1, 'rule', 'a', 'manual', 'x'), (2, 1, '2026-12-02', -500, 'dm', NULL, NULL, 'b', 'manual', 'x');
+        INSERT INTO transaction_splits(transaction_id, category_id, amount_cents) VALUES (2, 1, -200), (2, 2, -300);
+    """)
+    raw.commit()
+    raw.close()
+    db.init_db(config.db_path)
+    with db.session(config.db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        [rule] = conn.execute("SELECT * FROM rules").fetchall()
+        assert (rule["id"], rule["pattern"], rule["category_id"], rule["tag_id"], rule["tax_type"]) == (7, "REWE", 1, None, None)
+        assert [tuple(r) for r in conn.execute("SELECT category_id, amount_cents FROM entries ORDER BY amount_cents")] == [
+            (1, -1000), (2, -300), (1, -200)]
+        assert conn.execute("SELECT split_by_hand FROM transactions WHERE id = 2").fetchone()[0] == 1
+
+
+def test_simultaneous_writers_wait_for_each_other(vault):
+    """Erst lesen, dann schreiben: Speichert dazwischen jemand anderes, darf das nicht mit "database is locked" enden."""
+    ready, errors = threading.Barrier(2), []
+
+    def work(number):
+        try:
+            for _ in range(15):
+                with vault.session() as conn:
+                    ready.wait(timeout=5)
+                    conn.executemany("DELETE FROM tags WHERE id = ?", [])  # öffnet eine Transaktion, ohne zu schreiben
+                    count = conn.execute("SELECT COUNT(*) FROM tags").fetchone()[0]
+                    conn.execute("INSERT INTO tags(name, name_key, created_at) VALUES (?, ?, '')", (f"{number}-{count}",) * 2)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+            ready.abort()
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
 
 
 def test_migrations_are_repeatable(config):

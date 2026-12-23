@@ -26,11 +26,13 @@ from fints.exceptions import (
 )
 from fints.formals import KTI1, BankIdentifier
 from fints.models import SEPAAccount
+from fints.segments.depot import HKWPD5, HKWPD6
 
 from .. import __version__
 from ..config import is_loopback
 from ..importers.base import ParsedStatement, RawTransaction
 from ..importers.camt import parse_bytes as parse_camt
+from ..importers.mt535 import parse_positions
 from ..importers.mt940 import parse_transactions as parse_mt940
 from ..money import to_cents
 from .base import (
@@ -99,6 +101,24 @@ class ReadOnlyClient(FinTS3PinTanClient):
             lambda responses: parse_mt940("".join(s.statement_booked.decode("iso-8859-1") for s in responses)),
             "HIKAZ",
         )
+
+    def get_holdings(self, account):
+        """Wie in der Bibliothek, aber mit eigenem MT535-Parser, auch wenn die Bank erst eine Freigabe verlangt."""
+        asked = len(self.response_log)
+
+        def positions(responses):
+            if not responses and not any(code == "3010" for code, _ in self.response_log[asked:]):  # 3010: keine Einträge
+                raise ValueError("Die Bank hat keine Depotaufstellung geliefert.")
+            return [p for s in responses for p in parse_positions(s.holdings.decode("iso-8859-1"))]
+
+        with self._get_dialog() as dialog:
+            hkwpd = self._find_highest_supported_command(HKWPD5, HKWPD6)
+            return self._fetch_with_touchdowns(
+                dialog,
+                lambda touchdown: hkwpd(account=hkwpd._fields["account"].type.from_sepa_account(account), touchdown_point=touchdown),
+                positions,
+                "HIWPD",
+            )
 
 
 def _kti1_from_account(cls, account):
@@ -297,8 +317,12 @@ class FinTSConnector:
         self.diagnostics.setdefault("accounts", []).append(note)
         try:
             if kind == "depot":
-                holdings = self._approve(client, interaction, client.get_holdings(account))
-                statement.balance_cents = sum(to_cents(h.total_value or 0) for h in holdings)
+                statement.positions = self._approve(client, interaction, client.get_holdings(account))
+                # Nur zählen, welche Angaben die Bank liefert, nie die Angaben selbst.
+                note["positions"] = {"count": len(statement.positions),
+                                     "isin": sum(bool(p.isin) for p in statement.positions),
+                                     "cost": sum(p.cost_cents is not None for p in statement.positions)}
+                statement.balance_cents = sum(p.value_cents for p in statement.positions)
                 statement.balance_date = date.today()
             else:
                 statement.transactions = self._transactions(client, interaction, account, since)

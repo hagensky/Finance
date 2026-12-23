@@ -1,9 +1,9 @@
 // Wiederverwendbare Bausteine der Oberfläche.
 import {
-  PERIODS, centsToInput, createContext, html, parseEuro, periodRange, today, useContext, useEffect, useLayoutEffect, useRef, useState,
+  PERIODS, centsToInput, createContext, html, parseEuro, periodRange, today, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from "./util.js";
 
-/** Konten und Kategorien, die fast jede Seite braucht: {accounts, categories, reload, session} */
+/** Was fast jede Seite braucht: {accounts, categories, tags, taxTypes, reload, session} */
 export const Store = createContext({});
 export const useStore = () => useContext(Store);
 
@@ -18,6 +18,11 @@ const ICONS = {
   upload: "M10 13V3M6 7l4-4 4 4M3 13v4h14v-4",
   bank: "M3 8l7-5 7 5zM5 8v7M10 8v7M15 8v7M3 17h14",
   tag: "M3 3h7l7 7-7 7-7-7zM6.5 6.5h.01",
+  target: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM10 10h.01",
+  up: "M10 16V4M5 9l5-5 5 5",
+  down: "M10 4v12M5 11l5 5 5-5",
+  print: "M6 7V3h8v4M6 14H3V7h14v7h-3M6 11h8v6H6z",
+  download: "M10 3v10M6 9l4 4 4-4M3 14v3h14v-3",
   settings: "M4 6h7M15 6h1M4 14h1M9 14h7M13 4v4M7 12v4",
   plus: "M10 4v12M4 10h12",
   close: "M5 5l10 10M15 5L5 15",
@@ -61,6 +66,41 @@ export function MoneyInput({ value, onChange, ...props }) {
   const invalid = text.trim() !== "" && parseEuro(text) == null;
   return html`<span class="money"><input inputmode="decimal" autocomplete="off" placeholder="0,00" ...${props} value=${text}
     aria-invalid=${invalid} onInput=${input} onBlur=${() => last.current != null && setText(centsToInput(last.current))} /><span>€</span></span>`;
+}
+
+let tagInputs = 0;
+/** Schlagwörter als Marken mit Eingabefeld. value: Liste von Namen. Enter, Komma oder Verlassen des Felds übernimmt. */
+export function TagInput({ value, onChange, label = "Schlagwörter", hint, placeholder = "z. B. Urlaub 2026", options }) {
+  const { tags } = useStore();
+  const [text, setText] = useState("");
+  const id = useMemo(() => `schlagwort-${++tagInputs}`, []);
+  const known = options || tags.map((t) => t.name);
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const add = () => {
+    const next = [...value];
+    for (const name of text.split(",").map((n) => n.trim().slice(0, 60)).filter(Boolean)) {
+      if (!next.some((v) => same(v, name))) next.push(known.find((k) => same(k, name)) || name);
+    }
+    if (next.length > value.length) onChange(next);
+    setText("");
+  };
+  const keys = (e) => {
+    if (e.key === "," || (e.key === "Enter" && text.trim())) { e.preventDefault(); add(); }
+  };
+  return html`<div class="field full"><label class="field-label" for=${id}>${label}</label>
+    <div class="tag-input">${value.map((name) => html`<span class="tag strong" key=${name}>${name}<button type="button" class="quiet icon-only"
+        aria-label=${`„${name}“ entfernen`} onClick=${() => onChange(value.filter((v) => v !== name))}><${Icon} name="close" /></button></span>`)}
+      <input id=${id} list=${`${id}-liste`} maxlength="200" autocomplete="off" placeholder=${value.length ? "Weiteres hinzufügen" : placeholder} value=${text}
+        onInput=${(e) => setText(e.target.value)} onKeyDown=${keys} onBlur=${add} /></div>
+    <datalist id=${`${id}-liste`}>${known.filter((k) => !value.some((v) => same(v, k))).map((k) => html`<option value=${k} key=${k} />`)}</datalist>
+    ${hint && html`<span class="hint">${hint}</span>`}</div>`;
+}
+
+/** Steuerart für die Steuererklärung. value/onChange als Text ("" = keine). */
+export function TaxSelect({ value, onChange, empty = "Nicht steuerlich relevant", extra, ...props }) {
+  const { taxTypes } = useStore();
+  return html`<select ...${props} value=${value ?? ""} onChange=${(e) => onChange(e.target.value)}>
+    <option value="">${empty}</option>${extra}${taxTypes.map((t) => html`<option key=${t.id} value=${t.id}>${t.name}</option>`)}</select>`;
 }
 
 /** Betrag mit Umschalter Ausgabe/Einnahme statt Vorzeichen. */

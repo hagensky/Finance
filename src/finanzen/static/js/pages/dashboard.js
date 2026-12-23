@@ -1,11 +1,12 @@
 import { BarList, ChartCard, ColumnChart, EXPENSE, INCOME, LineChart, Meter } from "../charts.js";
 import { AccountFilter, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, resolvePeriod, useStore } from "../components.js";
 import {
-  count, dateDe, dateShort, eur, eur0, go, html, link, monthEnd, monthLong, monthName, percent, query, replaceRoute, signed,
+  accountLink, count, dateDe, dateShort, eur, eur0, go, html, link, monthEnd, monthLong, monthName, percent, query, replaceRoute, signed,
   today, useApi, weekday,
 } from "../util.js";
 
 import { contractName } from "./contracts.js";
+import { GoalLine } from "./goals.js";
 
 export function Dashboard({ params }) {
   const { data: board, error } = useApi("/dashboard");
@@ -19,6 +20,7 @@ export function Dashboard({ params }) {
       <${PaceCard} />
       <${UpcomingCard} items=${board.upcoming} />
       ${board.budgets.length > 0 && html`<${BudgetCard} budgets=${board.budgets} />`}
+      <${GoalsCard} />
     </div>
     <${PeriodSection} params=${params} />`;
 }
@@ -45,6 +47,14 @@ function Notices({ board }) {
     <${Notice} key=${i} kind=${kind} action=${html`<a href=${href}>${action}</a>`}>${text}<//>`)}</div>`;
 }
 
+/** Kurzübersicht der Sparziele, nur wenn es welche gibt. */
+function GoalsCard() {
+  const { data } = useApi("/goals");
+  if (!data?.goals.length) return null;
+  return html`<section class="card span-12"><header class="card-head"><h2>Sparziele</h2><a href=${link("sparziele")}>Alle Sparziele</a></header>
+    <div class="budget-grid">${data.goals.slice(0, 6).map((g) => html`<${GoalLine} key=${g.id} goal=${g} />`)}</div></section>`;
+}
+
 function NetWorthCard({ board }) {
   const change = board.total_cents - board.total_month_ago_cents;
   return html`<section class="card span-4">
@@ -52,7 +62,7 @@ function NetWorthCard({ board }) {
     <div class="hero">${eur0(board.total_cents)}</div>
     <p class=${`stat-delta ${change > 0 ? "good" : ""}`}>${signed(change, eur0)} in 30 Tagen</p>
     <ul class="simple-list" style="margin-top:12px">${board.accounts.map((a) => html`<li key=${a.id}>
-      <a class="grow" href=${link("umsaetze", { accounts: a.id, period: "all" })}>${a.name}</a>
+      <a class="grow" href=${accountLink(a)}>${a.name}</a>
       <span class="num">${eur(a.balance_cents)}</span></li>`)}</ul>
   </section>`;
 }
@@ -137,9 +147,9 @@ function PeriodCharts({ data, worth, loading, toList, accountName }) {
   };
   const categoryItems = (groups) => groups.map((g) => ({
     key: g.category_id, label: g.name, value: g.amount_cents, detail: count(g.count, "Umsatz", "Umsätze"),
-    children: g.children.map((c) => ({ key: c.category_id, label: c.name, value: c.amount_cents, detail: count(c.count, "Umsatz", "Umsätze") })),
+    children: g.children.map((c) => ({ direct: c.category_id === g.category_id ? 1 : "", key: c.category_id, label: c.name, value: c.amount_cents, detail: count(c.count, "Umsatz", "Umsätze") })),
   }));
-  const openCategory = (kind) => (item) => toList({ category: item.key ?? "none", kind: item.key == null ? kind : "" });
+  const openCategory = (kind) => (item) => toList({ category: item.key ?? "none", direct: item.direct, kind: item.key == null ? kind : "" });
   return html`
     <div class=${`stats ${loading ? "busy" : ""}`} title=${previous ? `Vorzeitraum: ${compare}` : null}>
       <${Stat} label="Einnahmen" value=${eur0(totals.income_cents)} delta=${delta("income_cents")} hint=${average("income_cents")} />

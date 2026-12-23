@@ -14,7 +14,20 @@ from sqlcipher3 import dbapi2 as sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, auth, db, demo
-from .api import accounts, auth_routes, bank, categories, imports, planning, system, transactions
+from .api import (
+    accounts,
+    assets,
+    auth_routes,
+    bank,
+    categories,
+    goals,
+    imports,
+    orders,
+    planning,
+    system,
+    tags,
+    transactions,
+)
 from .banking.sync import SyncManager
 from .config import Config
 from .vault import Locked, Vault
@@ -85,7 +98,7 @@ def create_app(config: Config) -> FastAPI:
     async def conflict(_: Request, __: sqlite3.IntegrityError) -> JSONResponse:
         return JSONResponse({"detail": "Die Änderung passt nicht zu den vorhandenen Daten."}, 409)
 
-    for module in (auth_routes, accounts, transactions, categories, planning, imports, bank, system):
+    for module in (auth_routes, accounts, assets, transactions, orders, categories, tags, planning, goals, imports, bank, system):
         app.include_router(module.router)
 
     @app.get("/", include_in_schema=False)

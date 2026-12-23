@@ -12,9 +12,9 @@ from sqlcipher3 import dbapi2 as sqlite3
 from ..db import now_iso
 from ..importers.base import ParsedStatement, RawTransaction
 from ..textnorm import counterparty_key, token_similarity
-from . import ledger
-from .categorize import Categorizer, recategorize
-from .transfers import link_transfers, release_orphans
+from . import enrich, ledger
+from .categorize import Categorizer
+from .transfers import release_orphans
 
 NEW = "new"
 DUPLICATE = "duplicate"  # exakt derselbe Umsatz ist schon da
@@ -223,7 +223,8 @@ def ingest(
         "UPDATE imports SET new_count = ?, duplicate_count = ? WHERE id = ?",
         (result.new_count + result.merged_count, result.duplicate_count, import_id),
     )
-    result.transfers_found = link_transfers(conn)
+    touched = result.new_ids + [i.existing_id for i in items if i.state in (MERGE, SIMILAR)]
+    result.transfers_found = enrich.new_transactions(conn, touched)
     return result
 
 
@@ -320,8 +321,8 @@ def undo_import(conn: sqlite3.Connection, import_id: int) -> UndoResult:
     conn.execute("DELETE FROM balance_anchors WHERE import_id = ?", (import_id,))
     _withdraw_number(conn, import_id)
     conn.execute("DELETE FROM imports WHERE id = ?", (import_id,))
-    recategorize(conn)
     release_orphans(conn)
+    enrich.everything(conn)
     return UndoResult(deleted=deleted, restored=restored)
 
 

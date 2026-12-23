@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 
 from sqlcipher3 import dbapi2 as sqlite3
 
 from ..seed import INCOME_ONLY, KEYWORDS, PURPOSE_FIRST
-from ..textnorm import normalize, normalize_iban
+from ..textnorm import normalize
+from . import rules
 
 
 def _keyword_pattern(words: tuple[str, ...]) -> re.Pattern:
@@ -20,6 +20,9 @@ def _keyword_pattern(words: tuple[str, ...]) -> re.Pattern:
     parts = [re.escape(w) + (r"\b" if len(w) <= 5 else "") for w in words]
     return re.compile(r"\b(?:" + "|".join(parts) + ")")
 
+
+# Woran derselbe Händler wiedererkannt wird: aus der PayPal-Datei, sonst aus den Angaben der Bank.
+KEY = "CASE WHEN merchant_key <> '' THEN merchant_key ELSE counterparty_key END"
 
 _COMPILED = [(slug, _keyword_pattern(words)) for slug, words in KEYWORDS]
 
@@ -41,61 +44,16 @@ def match_keywords(counterparty: str, details: str, amount_cents: int) -> str | 
     return None
 
 
-@dataclass
-class Rule:
-    id: int
-    field: str
-    match_type: str
-    pattern: str
-    amount_min: int | None
-    amount_max: int | None
-    account_id: int | None
-    category_id: int
-
-    def matches(self, tx: dict) -> bool:
-        if self.account_id and tx["account_id"] != self.account_id:
-            return False
-        if self.amount_min is not None and tx["amount_cents"] < self.amount_min:
-            return False
-        if self.amount_max is not None and tx["amount_cents"] > self.amount_max:
-            return False
-        if self.field == "iban":
-            return normalize_iban(tx["counterparty_iban"]) == normalize_iban(self.pattern)
-        if self.field == "creditor_id":
-            return tx["creditor_id"].strip().upper() == self.pattern.strip().upper()
-        if self.field == "any":
-            text = f"{tx['counterparty']} {tx['purpose']} {tx['booking_type']}"
-        else:
-            text = tx[self.field]
-        if self.match_type == "regex":
-            try:
-                return re.search(self.pattern, text, re.IGNORECASE) is not None
-            except re.error:
-                return False
-        needle = normalize(self.pattern)
-        if not needle:
-            return False
-        haystack = normalize(text)
-        return haystack == needle if self.match_type == "equals" else needle in haystack
-
-
 class Categorizer:
     def __init__(self, conn: sqlite3.Connection) -> None:
-        self.rules = [
-            Rule(**dict(r))
-            for r in conn.execute(
-                "SELECT id, field, match_type, pattern, amount_min, amount_max, account_id, category_id "
-                "FROM rules WHERE active = 1 ORDER BY priority, id"
-            )
-        ]
+        self.rules = [r for r in rules.load(conn) if r.category_id]
         self.by_slug = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM categories WHERE slug IS NOT NULL")}
         votes: dict[tuple[str, bool], Counter] = defaultdict(Counter)
         for r in conn.execute(
-            "SELECT counterparty_key, amount_cents > 0 AS incoming, category_id, COUNT(*) AS n FROM transactions "
-            "WHERE category_source = 'manual' AND category_id IS NOT NULL AND counterparty_key <> '' "
-            "GROUP BY 1, 2, 3"
+            f"SELECT {KEY} AS key, amount_cents > 0 AS incoming, category_id, COUNT(*) AS n FROM transactions "
+            f"WHERE category_source = 'manual' AND category_id IS NOT NULL AND {KEY} <> '' GROUP BY 1, 2, 3"
         ):
-            votes[(r["counterparty_key"], bool(r["incoming"]))][r["category_id"]] += r["n"]
+            votes[(r["key"], bool(r["incoming"]))][r["category_id"]] += r["n"]
         self.learned = {key: counter.most_common(1)[0][0] for key, counter in votes.items()}
 
     def by_rule(self, tx: dict) -> int | None:
@@ -106,10 +64,11 @@ class Categorizer:
         category_id = self.by_rule(tx)
         if category_id is not None:
             return category_id, "rule"
-        learned = self.learned.get((tx["counterparty_key"], tx["amount_cents"] > 0))
+        # Bei PayPal zählt der eigentliche Händler, sofern er bekannt ist.
+        learned = self.learned.get((tx.get("merchant_key") or tx["counterparty_key"], tx["amount_cents"] > 0))
         if learned:
             return learned, "learned"
-        slug = match_keywords(tx["counterparty"], f"{tx['booking_type']} {tx['purpose']}", tx["amount_cents"])
+        slug = match_keywords(tx.get("merchant") or tx["counterparty"], f"{tx['booking_type']} {tx['purpose']}", tx["amount_cents"])
         if slug and slug in self.by_slug:
             return self.by_slug[slug], "keyword"
         return None, None

@@ -3,6 +3,8 @@
 Ein Anker ist der Stand am Ende eines Tages. Davor und danach wird mit den Umsätzen gerechnet,
 deshalb stimmen auch Salden für Zeiträume vor dem ersten gemeldeten Kontostand.
 
+Kredite ohne eigene Umsätze sinken nach dem letzten Anker nach ihrem Tilgungsplan.
+
 Banken melden den Stand allerdings oft mitten am Tag. Was am selben Tag noch gebucht wird, fehlt dann
 im Anker und kommt erst mit einem späteren Import dazu (`intraday`).
 """
@@ -16,6 +18,7 @@ from datetime import date, timedelta
 from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import now_iso
+from . import amortization
 
 
 @dataclass
@@ -26,6 +29,7 @@ class AccountLedger:
     anchor_dates: list[str] = field(default_factory=list)
     anchor_base: list[int] = field(default_factory=list)  # Saldo = base + laufende Summe
     anchor_amounts: list[int] = field(default_factory=list)
+    repayments: list[tuple[str, int]] = field(default_factory=list)  # geplante Tilgung nach dem letzten Anker
 
     def movement_until(self, day: str) -> int:
         index = bisect_right(self.dates, day)
@@ -36,7 +40,8 @@ class AccountLedger:
         if not self.anchor_dates:
             return self.movement_until(day)
         index = max(bisect_right(self.anchor_dates, day) - 1, 0)
-        return self.anchor_base[index] + self.movement_until(day)
+        planned = sum(amount for paid_on, amount in self.repayments if paid_on <= day)
+        return self.anchor_base[index] + self.movement_until(day) + planned
 
     @property
     def first_date(self) -> str | None:
@@ -89,7 +94,20 @@ def load_ledgers(conn: sqlite3.Connection, account_ids: list[int] | None = None)
     for account_id, reported in anchors.items():
         if account_id in ledgers:
             _add_anchors(ledgers[account_id], reported)
+    for row in conn.execute("SELECT * FROM loans"):
+        if row["account_id"] in ledgers:
+            _add_repayments(ledgers[row["account_id"]], amortization.Terms.from_row(row))
     return ledgers
+
+
+def _add_repayments(ledger: AccountLedger, terms: amortization.Terms) -> None:
+    if not ledger.anchor_dates or (ledger.dates and ledger.dates[-1] > ledger.anchor_dates[-1]):
+        return  # Die Bank liefert die Zahlungen selbst.
+    since = date.fromisoformat(ledger.anchor_dates[-1])
+    debt = -ledger.balance(since)
+    if debt > 0:
+        ledger.repayments = [(row.date.isoformat(), row.principal_cents)
+                             for row in amortization.schedule(debt, terms, since, until=date.today()).rows]
 
 
 def _add_anchors(ledger: AccountLedger, reported: list[sqlite3.Row]) -> None:

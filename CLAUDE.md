@@ -23,9 +23,12 @@ uv run ruff check src tests
 ## Aufbau
 
 - `src/finanzen/vault.py`: verschlüsselte Datenbank (SQLCipher) entsperren, Passwort, Umwandlung älterer Datenbanken. `keyfile.py` packt den Datenschlüssel mit Passwort und Wiederherstellungsschlüssel ein.
-- `src/finanzen/importers/`: Dateiformate → `RawTransaction`
+- `src/finanzen/importers/`: Dateiformate → `RawTransaction`. `orders.py` liest PayPal- und Amazon-Dateien, `mt535.py` Depotaufstellungen.
 - `src/finanzen/banking/`: FinTS-Abruf. `fints_connector.py` sendet nur Segmente aus `_READ_ONLY_SEGMENTS`; Überweisungen bleiben gesperrt.
 - `src/finanzen/services/`: Fachlogik ohne HTTP (Kontostände, Dubletten, Kategorien, Umbuchungen, Verträge, Forecast)
+  - `rules.py` und `marks.py`: Regeln vergeben Kategorie, Schlagwort und Steuer-Merker. Was von Hand gesetzt oder entfernt wurde, ändern sie nicht.
+  - `orders.py`: Zahlungen von PayPal und Amazon erklären vorhandene Umsätze (`transactions.merchant`), sie sind selbst keine Umsätze. `enrich.py` legt fest, was nach neuen Umsätzen nacheinander läuft.
+  - `amortization.py`: Tilgungsplan ohne Datenbank, `loans.py` wendet ihn auf Kreditkonten an.
 - `src/finanzen/api/`: dünne HTTP-Schicht
 - `src/finanzen/desktop.py`: Start per Doppelklick ohne Konsole. `instance.py` sorgt für höchstens eine laufende Anwendung je Datenverzeichnis, `server.py` für Bereitschaft und Beenden.
 - `packaging/`: Installationsprogramm für Windows (PyInstaller, Inno Setup). `.github/workflows/windows.yml` baut es und spielt es mit `pruefen.py` auf echtem Windows durch.

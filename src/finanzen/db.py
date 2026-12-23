@@ -264,6 +264,152 @@ MIGRATIONS: list[str] = [
     UPDATE bank_connections SET complete_until = CASE WHEN last_sync_at IS NOT NULL THEN COALESCE(
         (SELECT MIN(a.last_sync_at) FROM accounts a WHERE a.connection_id = bank_connections.id), last_sync_at) END;
     """,
+    # 3 – Schlagwörter, Steuer-Merker, PayPal und Amazon, Sparziele, saisonale Ausgaben, Depotpositionen, Kredite
+    """
+    CREATE TABLE tags (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        name_key   TEXT NOT NULL UNIQUE,  -- ohne Groß- und Kleinschreibung, auch bei Umlauten
+        created_at TEXT NOT NULL
+    );
+    -- source = 'removed': von Hand entfernt. Die Regel, die das Schlagwort vergibt, soll es nicht zurückbringen.
+    CREATE TABLE transaction_tags (
+        transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+        tag_id         INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+        source         TEXT NOT NULL CHECK (source IN ('manual','rule','removed')),
+        PRIMARY KEY (transaction_id, tag_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX idx_transaction_tags_tag ON transaction_tags(tag_id);
+    CREATE VIEW current_tags AS SELECT transaction_id, tag_id FROM transaction_tags WHERE source <> 'removed';
+
+    -- Steuerlich relevant, mit Art. tax_source = 'manual' ohne Art: von Hand entfernt, Regeln lassen es dabei.
+    ALTER TABLE transactions ADD COLUMN tax_type TEXT;
+    ALTER TABLE transactions ADD COLUMN tax_source TEXT;
+    ALTER TABLE transactions ADD COLUMN tax_amount_cents INTEGER;  -- NULL: der ganze Betrag
+    CREATE INDEX idx_tx_tax ON transactions(tax_type) WHERE tax_type IS NOT NULL;
+
+    -- Regeln vergeben jetzt Kategorie, Schlagwort und Steuerart, jeweils wahlweise.
+    CREATE TABLE rules_new (
+        id           INTEGER PRIMARY KEY,
+        field        TEXT NOT NULL CHECK (field IN ('any','counterparty','purpose','iban','creditor_id')),
+        match_type   TEXT NOT NULL CHECK (match_type IN ('contains','equals','regex')),
+        pattern      TEXT NOT NULL,
+        amount_min   INTEGER,
+        amount_max   INTEGER,
+        account_id   INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+        category_id  INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+        tag_id       INTEGER REFERENCES tags(id) ON DELETE SET NULL,
+        tax_type     TEXT,
+        priority     INTEGER NOT NULL DEFAULT 100,
+        active       INTEGER NOT NULL DEFAULT 1,
+        created_at   TEXT NOT NULL
+    );
+    INSERT INTO rules_new(id, field, match_type, pattern, amount_min, amount_max, account_id, category_id, priority,
+                          active, created_at)
+        SELECT id, field, match_type, pattern, amount_min, amount_max, account_id, category_id, priority, active,
+               created_at FROM rules;
+    DROP TABLE rules;
+    ALTER TABLE rules_new RENAME TO rules;
+
+    -- Eigentlicher Händler und Artikel aus den Exportdateien von PayPal und Amazon. Die Angaben der Bank bleiben
+    -- unverändert, sonst passten Dubletten- und Vertragserkennung nicht mehr.
+    ALTER TABLE transactions ADD COLUMN merchant TEXT NOT NULL DEFAULT '';
+    ALTER TABLE transactions ADD COLUMN merchant_key TEXT NOT NULL DEFAULT '';
+    ALTER TABLE transactions ADD COLUMN merchant_items TEXT NOT NULL DEFAULT '';
+    CREATE TABLE order_imports (
+        id         INTEGER PRIMARY KEY,
+        provider   TEXT NOT NULL CHECK (provider IN ('paypal','amazon')),
+        label      TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    -- Einzelne Zahlungen aus diesen Dateien. Sie zählen nirgends mit, sondern erklären nur einen Bankumsatz.
+    CREATE TABLE orders (
+        id             INTEGER PRIMARY KEY,
+        provider       TEXT NOT NULL CHECK (provider IN ('paypal','amazon')),
+        import_id      INTEGER NOT NULL REFERENCES order_imports(id) ON DELETE CASCADE,
+        reference      TEXT NOT NULL,
+        order_ref      TEXT NOT NULL,  -- gemeinsame Bestellnummer mehrerer Lieferungen
+        date           TEXT NOT NULL,
+        amount_cents   INTEGER NOT NULL,  -- wie auf dem Bankkonto: Ausgaben negativ
+        merchant       TEXT NOT NULL,
+        items          TEXT NOT NULL DEFAULT '[]',  -- JSON: [{"name", "amount_cents"}]
+        transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+        ignored        INTEGER NOT NULL DEFAULT 0,  -- von Hand: gehört zu keinem Bankumsatz
+        UNIQUE (provider, reference)
+    );
+    CREATE INDEX idx_orders_transaction ON orders(transaction_id);
+    CREATE INDEX idx_orders_import ON orders(import_id);
+    -- 1: Der Benutzer hat über die Aufteilung entschieden, die automatische Aufteilung lässt den Umsatz in Ruhe.
+    ALTER TABLE transactions ADD COLUMN split_by_hand INTEGER NOT NULL DEFAULT 0;
+    UPDATE transactions SET split_by_hand = 1 WHERE id IN (SELECT transaction_id FROM transaction_splits);
+
+    DROP VIEW entries;
+    CREATE VIEW entries AS
+        SELECT t.id AS tx_id, t.account_id, t.booking_date, t.amount_cents, t.category_id,
+               CASE WHEN t.merchant <> '' THEN t.merchant ELSE t.counterparty END AS counterparty,
+               CASE WHEN t.merchant_key <> '' THEN t.merchant_key ELSE t.counterparty_key END AS counterparty_key,
+               t.recurring_id, t.transfer_peer_id, t.excluded
+          FROM transactions t
+         WHERE NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)
+        UNION ALL
+        SELECT t.id, t.account_id, t.booking_date, s.amount_cents, s.category_id,
+               CASE WHEN t.merchant <> '' THEN t.merchant ELSE t.counterparty END,
+               CASE WHEN t.merchant_key <> '' THEN t.merchant_key ELSE t.counterparty_key END,
+               t.recurring_id, t.transfer_peer_id, t.excluded
+          FROM transaction_splits s
+          JOIN transactions t ON t.id = s.transaction_id;
+
+    CREATE TABLE goals (
+        id           INTEGER PRIMARY KEY,
+        name         TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        target_date  TEXT,  -- NULL: ohne Termin, etwa ein Notgroschen
+        account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        position     INTEGER NOT NULL,  -- je Konto: Das Geld zählt zuerst für das oberste Ziel
+        created_at   TEXT NOT NULL
+    );
+    CREATE INDEX idx_goals_account ON goals(account_id);
+
+    -- Jährlich wiederkehrende Mehrausgaben. 'rejected' merkt sich, welcher Monat abgelehnt wurde.
+    CREATE TABLE seasonal_items (
+        id           INTEGER PRIMARY KEY,
+        category_id  INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+        month        INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents < 0),
+        based_on     TEXT NOT NULL,  -- Monat, aus dem der Vorschlag stammt (JJJJ-MM)
+        status       TEXT NOT NULL CHECK (status IN ('accepted','rejected')),
+        created_at   TEXT NOT NULL,
+        UNIQUE (category_id, month)
+    );
+
+    CREATE TABLE holdings (
+        id         INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        isin       TEXT NOT NULL DEFAULT '',
+        name       TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_holdings_account ON holdings(account_id);
+    -- Alle Zeilen eines Tages bilden zusammen den vollständigen Bestand. Was fehlt, ist verkauft.
+    CREATE TABLE holding_values (
+        holding_id  INTEGER NOT NULL REFERENCES holdings(id) ON DELETE CASCADE,
+        date        TEXT NOT NULL,
+        quantity    TEXT NOT NULL,  -- Dezimalzahl als Text, Fondsanteile haben viele Nachkommastellen
+        price       TEXT NOT NULL,  -- Kurs in Euro, ebenso
+        value_cents INTEGER NOT NULL,
+        cost_cents  INTEGER,  -- gezahlter Kaufpreis der ganzen Position
+        PRIMARY KEY (holding_id, date)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE loans (
+        account_id     INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+        rate_millis    INTEGER NOT NULL CHECK (rate_millis >= 0),  -- Sollzins in tausendstel Prozent: 3,45 % = 3450
+        payment_cents  INTEGER NOT NULL CHECK (payment_cents > 0),
+        payment_day    INTEGER NOT NULL CHECK (payment_day BETWEEN 1 AND 31),
+        fixed_until    TEXT,  -- Ende der Zinsbindung
+        created_at     TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -308,6 +454,9 @@ def connect(path: Path, key: str | None = None) -> sqlite3.Connection:
     conn = open_file(path, key)
     try:
         conn.row_factory = sqlite3.Row
+        # Die Schreibsperre gleich zu Beginn holen und nötigenfalls darauf warten. Sonst bricht eine Transaktion, die erst
+        # liest und dann schreibt, sofort mit "database is locked" ab, wenn dazwischen jemand anderes gespeichert hat.
+        conn.isolation_level = "IMMEDIATE"
         # SQLite kennt Groß-/Kleinschreibung nur für ASCII; so findet die Suche auch "Bäcker" und "BÄCKER".
         conn.create_function("fold", 1, lambda text: (text or "").casefold(), deterministic=True)
         conn.execute("PRAGMA foreign_keys = ON")

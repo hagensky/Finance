@@ -5,18 +5,24 @@ from __future__ import annotations
 import random
 import time
 from datetime import date, timedelta
+from decimal import Decimal
 
 from sqlcipher3 import dbapi2 as sqlite3
 
 from . import db
 from .banking.base import Challenge, FetchedAccount, FetchResult, Interaction
-from .importers.base import ParsedStatement, RawTransaction
-from .services import ingest, ledger, recurring
+from .importers.base import ParsedStatement, Position, RawTransaction
+from .importers.orders import OrderFile, OrderItem, RawOrder
+from .services import holdings, ingest, ledger, marks, orders, recurring, seasonal
 from .services.schedule import add_months, month_end, month_start
 
 GIRO_IBAN = "DE02120300000000202051"  # Beispiel-IBAN aus der Bundesbank-Dokumentation
 SAVINGS_IBAN = "DE88120300001000222299"
-MONTHS = 18
+MONTHS = 24  # damit auch das ganze Vorjahr zum Vergleich da ist
+PAYPAL_SHOPS = [("Zweirad Nordstern", "Fahrradschlauch und Pumpe", 14, 48), ("Lesewelt Buchhandel", "Roman und Kochbuch", 12, 46),
+                ("Spielekiste Online", "Brettspiel", 9, 39), ("Lieferdienst Pronto", "Pizza und Salat", 17, 34)]
+AMAZON_ITEMS = ["USB-C-Ladekabel 2 m", "Kaffeebohnen 1 kg", "Druckerpatronen schwarz", "Schreibtischlampe LED", "Küchenwaage",
+                "Laufsocken 3 Paar", "Monitorständer", "Gesellschaftsspiel"]
 
 
 def _due(month: date, day: int) -> date:
@@ -66,6 +72,17 @@ def _giro(today: date, rng: random.Random) -> list[RawTransaction]:
         if month.month == 1:
             add(_due(month, 4), -412.60, "Muster Versicherung AG", "Kfz-Versicherung Jahresbeitrag",
                 creditor_id="DE11ZZZ00000000007", mandate_ref="KFZ-1")
+        add(_due(month, 10), -289.00, "Musterbank Autofinanz", "Autokredit Rate 4711", "Dauerauftrag",
+            counterparty_iban="DE75100100100000000001")
+        if month.month == 3:
+            add(_due(month, 11), -100.00, "Tierheim Musterstadt e. V.", "Spende", "Überweisung")
+            add(_due(month, 19), -357.00, "Sanitär Beispiel GmbH", "Rechnung 2207 Reparatur Therme", "Überweisung")
+        if month.month == 9:
+            add(_due(month, 8), -149.00, "Akademie Beispiel", "Online-Kurs Projektleitung", "Überweisung")
+        for shop, _, low, high in PAYPAL_SHOPS:
+            if rng.random() < 0.3:
+                add(_due(month, rng.randint(4, 26)), -rng.uniform(low, high), "PayPal Europe S.a.r.l. et Cie S.C.A",
+                    f"PP.4711.PP Ihr Einkauf bei {shop}", "Lastschrift")
         if month.month == 6:
             add(_due(month, 18), 612.35, "Finanzamt Musterstadt", "Einkommensteuer Erstattung", "Eingang")
 
@@ -104,6 +121,12 @@ def _card(today: date, rng: random.Random) -> tuple[list[RawTransaction], list[R
             for shop, low, high, chance in shops:
                 if rng.random() < chance:
                     lines.append((month.replace(day=day), rng.uniform(low, high), shop, ""))
+        if month.month == 12:
+            # Jedes Jahr andere Läden, sonst sähe es nach einem jährlichen Vertrag aus.
+            toys, jeweller = [("Spielwaren Kunterbunt", "Juwelier Sommer"), ("Holzspielzeug Linde", "Uhren Winter"),
+                              ("Buchhandlung Seite Eins", "Schmuckatelier Herbst")][month.year % 3]
+            lines += [(month.replace(day=rng.randint(2, 8)), rng.uniform(140, 190), toys, "Geschenke"),
+                      (month.replace(day=rng.randint(9, 17)), rng.uniform(90, 210), jeweller, "Geschenk")]
         if month.month == 8:
             lines += [(month.replace(day=4), 486.0, "Airbnb Lissabon", ""), (month.replace(day=5), 214.6, "TAP Air Portugal Hotel", ""),
                       (month.replace(day=9), 92.4, "Restaurante Ribeira", "")]
@@ -132,6 +155,72 @@ def _savings(giro: list[RawTransaction]) -> list[RawTransaction]:
     ]
 
 
+def _fill_depot(conn: sqlite3.Connection, depot: int, today: date, rng: random.Random) -> None:
+    """Monatliche Bestände: ein ETF mit Sparplan, dazu zwei unveränderte Positionen."""
+    cent = Decimal("0.01")
+    price, shares, paid = 84.20, Decimal("92.4"), 7_350_00
+    others = [["Muster Staatsanleihen EUR", "XF0000000002", Decimal(30), 98.4, 3_010_00, 0.0005, 0.004],
+              ["Beispielwerke AG", "XF0000000003", Decimal(14), 61.5, 1_020_00, 0.002, 0.05]]
+    for index in range(MONTHS, -1, -1):
+        day = min(today, month_end(add_months(month_start(today), -index)))
+        price *= 1 + rng.gauss(0.007, 0.024)
+        bought = (Decimal(150) / Decimal(price)).quantize(Decimal("0.0001"))
+        shares, paid = shares + bought, paid + 150_00
+        rows = [("Beispiel ETF Welt", "XF0000000001", shares, Decimal(price).quantize(cent), paid)]
+        for other in others:
+            other[3] *= 1 + rng.gauss(other[5], other[6])
+            rows.append((other[0], other[1], other[2], Decimal(other[3]).quantize(cent), other[4]))
+        total = holdings.store(conn, depot, day, [
+            Position(name, isin, quantity, rate, holdings.value_cents(quantity, rate), cost) for name, isin, quantity, rate, cost in rows])
+        ledger.set_anchor(conn, depot, day, total, "manual")
+
+
+def _explain_orders(conn: sqlite3.Connection, rng: random.Random) -> None:
+    """Dateien von PayPal und Amazon, passend zu den Umsätzen. Die jüngste PayPal-Zahlung bleibt offen."""
+    found = db.rows(conn.execute("SELECT id, booking_date, amount_cents, counterparty, purpose FROM transactions "
+                                 "WHERE counterparty LIKE 'PayPal%' OR counterparty LIKE 'AMZN%' ORDER BY booking_date, id"))
+    goods = {shop: item for shop, item, *_ in PAYPAL_SHOPS}
+    paypal, amazon = [], []
+    for t in found:
+        reference, day = f"DEMO-{t['id']}", date.fromisoformat(t["booking_date"]) - timedelta(days=1)
+        if t["counterparty"].startswith("PayPal"):
+            shop = t["purpose"].partition(" bei ")[2]
+            paypal.append(RawOrder(reference, reference, day, t["amount_cents"], shop, [OrderItem(goods[shop])]))
+        else:
+            first = t["amount_cents"] * rng.randint(30, 70) // 100
+            names = rng.sample(AMAZON_ITEMS, 2)
+            amounts = [first, t["amount_cents"] - first] if rng.random() < 0.4 else [t["amount_cents"]]
+            amazon.append(RawOrder(reference, reference, day, t["amount_cents"], "Amazon",
+                                   [OrderItem(n, a) for n, a in zip(names, amounts, strict=False)]))
+    orders.store(conn, OrderFile("paypal", paypal[:-1]), "PayPal-Bericht.csv")
+    orders.store(conn, OrderFile("amazon", amazon), "Bestellungen.zip")
+
+
+def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
+    """Schlagwörter, Steuer-Merker und ein angenommener saisonaler Posten."""
+    def ids(*names: str) -> list[int]:
+        return [r[0] for name in names for r in conn.execute("SELECT id FROM transactions WHERE counterparty = ? OR merchant = ?",
+                                                             (name, name))]
+
+    presents = [r["id"] for r in conn.execute("SELECT id FROM transactions WHERE purpose IN ('Geschenk', 'Geschenke')")]
+    conn.executemany("UPDATE transactions SET category_id = ?, category_source = 'manual' WHERE id = ?", [(gifts, i) for i in presents])
+    marks.add_tags(conn, presents, ["Weihnachten"])
+    marks.add_tags(conn, ids("Airbnb Lissabon", "TAP Air Portugal Hotel", "Restaurante Ribeira"), ["Urlaub Lissabon"])
+    marks.add_tags(conn, ids("Zweirad Nordstern"), ["Fahrrad"])
+    for tx_id in ids("Sanitär Beispiel GmbH"):
+        marks.set_tax(conn, tx_id, "craftsmen", -238_00)
+        conn.execute("UPDATE transactions SET note = 'Nur Arbeitskosten und Anfahrt' WHERE id = ?", (tx_id,))
+    for tx_id in ids("Akademie Beispiel"):
+        marks.set_tax(conn, tx_id, "work", None)
+    conn.execute("INSERT INTO rules(field, match_type, pattern, tax_type, created_at) VALUES ('counterparty', 'contains', 'Tierheim', 'donations', ?)",
+                 (db.now_iso(),))
+    marks.apply_rules(conn)
+    conn.executemany(
+        "INSERT INTO seasonal_items(category_id, month, amount_cents, based_on, status, created_at) VALUES (?, ?, ?, ?, 'accepted', ?)",
+        [(s["category_id"], s["month"], s["amount_cents"], s["based_on"], db.now_iso())
+         for s in seasonal.suggestions(conn, today)["items"] if s["category_id"] == gifts])
+
+
 def load(conn: sqlite3.Connection, today: date | None = None) -> None:
     """Demodaten anlegen, falls die Datenbank noch leer ist."""
     if conn.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
@@ -157,17 +246,24 @@ def load(conn: sqlite3.Connection, today: date | None = None) -> None:
 
     depot = ingest.create_account(conn, ParsedStatement(format="Demo", account_name="ETF-Depot", account_type="depot",
                                                         institution="Beispiel Broker"))
-    value = 9_800_00
-    for index in range(MONTHS, -1, -1):
-        day = min(today, month_end(add_months(month_start(today), -index)))
-        value = round(value * (1 + rng.gauss(0.006, 0.022))) + 150_00
-        ledger.set_anchor(conn, depot, day, value, "manual")
+    _fill_depot(conn, depot, today, rng)
     cash = ingest.create_account(conn, ParsedStatement(format="Demo", account_name="Bargeld", account_type="cash"))
     ledger.set_anchor(conn, cash, today, 64_50, "manual")
+    loan = ingest.create_account(conn, ParsedStatement(format="Demo", account_name="Autokredit", account_type="loan",
+                                                       institution="Musterbank Autofinanz"))
+    ledger.set_anchor(conn, loan, add_months(month_start(today), -MONTHS), -17_900_00, "manual")
+    conn.execute("INSERT INTO loans(account_id, rate_millis, payment_cents, payment_day, created_at) VALUES (?, 3990, 28900, 10, ?)",
+                 (loan, db.now_iso()))
+    _explain_orders(conn, rng)
 
     slug = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM categories WHERE slug IS NOT NULL")}
     conn.executemany("INSERT INTO budgets(category_id, amount_cents) VALUES (?, ?)", [
         (slug["groceries_group"], 450_00), (slug["restaurants"], 200_00), (slug["shopping"], 180_00), (slug["mobility"], 300_00)])
+    _mark(conn, slug["gifts"], today)
+    conn.executemany("INSERT INTO goals(name, amount_cents, target_date, account_id, position, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
+        ("Notgroschen", 10_000_00, None, ids[2], 1, db.now_iso()),
+        ("Sommerurlaub", 3_600_00, add_months(month_start(today), 6).isoformat(), ids[2], 2, db.now_iso()),
+        ("Neues Auto", 15_000_00, add_months(month_start(today), 26).isoformat(), ids[2], 3, db.now_iso())])
     recurring.refresh(conn, today)
     conn.execute("UPDATE recurring SET status = 'active' WHERE status = 'suggested' AND name NOT LIKE 'FitWerk%'")
     conn.execute(

@@ -145,7 +145,7 @@ KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("pets", ("fressnapf", "zooplus", "tierarzt", "tierheilpraxis", "zooroyal")),
     ("donations", ("spende", "unicef", "rotes kreuz", "aerzte ohne grenzen", "wwf", "greenpeace", "betterplace", "mitgliedsbeitrag")),
     ("bank_fees", ("kontofuehrung", "entgelt konto", "abschluss per", "rechnungsabschluss", "fremdwaehrungsentgelt", "auslandseinsatz")),
-    ("loan", ("darlehen", "kreditrate", "tilgung", "ratenkredit")),
+    ("loan", ("darlehen", "kreditrate", "autokredit", "tilgung", "ratenkredit")),
     ("taxes", ("finanzamt", "finanzkasse", "steuerkasse", "stadtkasse", "gemeindekasse", "grundsteuer", "bundeskasse")),
     ("saving", ("sparplan", "wertpapier", "trade republic", "scalable", "comdirect depot", "bausparkasse", "bauspar",
                 "schwaebisch hall", "tagesgeld", "sparrate")),

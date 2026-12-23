@@ -7,9 +7,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..services import categorize, recurring
-from ..services.transfers import link_transfers
-from .deps import Db, require, update_row
+from ..services import enrich, marks, recurring, rules
+from .deps import Db, TaxType, require, update_row
 
 router = APIRouter(prefix="/api", tags=["Kategorien und Regeln"])
 
@@ -32,7 +31,9 @@ class RuleIn(BaseModel):
     amount_min: int | None = None
     amount_max: int | None = None
     account_id: int | None = None
-    category_id: int
+    category_id: int | None = None
+    tag: str = Field("", max_length=marks.MAX_TAG_LENGTH)
+    tax_type: TaxType | None = None
     priority: int = 100
     active: bool = True
 
@@ -92,9 +93,12 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
             raise HTTPException(422, "Die Zielkategorie würde als Unterkategorie mit gelöscht. Bitte eine andere wählen.")
         for table in ("transactions", "transaction_splits", "rules", "recurring"):
             conn.execute(f"UPDATE {table} SET category_id = ? WHERE category_id = ?", (move_to, category_id))
+        # Gibt es für die Zielkategorie im selben Monat schon einen saisonalen Posten, gilt der.
+        conn.execute("UPDATE OR IGNORE seasonal_items SET category_id = ? WHERE category_id = ?", (move_to, category_id))
     conn.execute("UPDATE transactions SET category_source = NULL WHERE category_id = ? OR category_id IN "
                  "(SELECT id FROM categories WHERE parent_id = ?)", (category_id, category_id))
     conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    rules.remove_empty(conn)
     return {"ok": True}
 
 
@@ -104,13 +108,17 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
 @router.get("/rules")
 def list_rules(conn: Db) -> list[dict]:
     return db.rows(conn.execute(
-        """SELECT r.*, c.name AS category_name, a.name AS account_name FROM rules r
-             JOIN categories c ON c.id = r.category_id LEFT JOIN accounts a ON a.id = r.account_id
+        """SELECT r.*, c.name AS category_name, a.name AS account_name, g.name AS tag FROM rules r
+             LEFT JOIN categories c ON c.id = r.category_id LEFT JOIN accounts a ON a.id = r.account_id
+             LEFT JOIN tags g ON g.id = r.tag_id
             ORDER BY r.priority, r.id"""))
 
 
 def _validate_rule(conn, body: RuleIn) -> None:
-    require(conn, "categories", body.category_id, "Kategorie")
+    if body.category_id is not None:
+        require(conn, "categories", body.category_id, "Kategorie")
+    elif not body.tag.strip() and not body.tax_type:
+        raise HTTPException(422, "Bitte eine Kategorie, ein Schlagwort oder eine Steuerart wählen.")
     if body.match_type == "regex":
         try:
             re.compile(body.pattern)
@@ -118,21 +126,15 @@ def _validate_rule(conn, body: RuleIn) -> None:
             raise HTTPException(422, f"Der reguläre Ausdruck ist ungültig: {exc}") from exc
 
 
-def _apply_rules(conn) -> int:
-    changed = categorize.recategorize(conn)
-    link_transfers(conn)  # Ohne die alte Regel kann ein Umsatz wieder als Umbuchung gelten.
-    return changed
-
-
-def _as_rule(body: RuleIn) -> categorize.Rule:
-    return categorize.Rule(id=0, **body.model_dump(exclude={"priority", "active"}))
+def _values(conn, body: RuleIn) -> dict:
+    return {**body.model_dump(exclude={"tag"}), "tag_id": marks.get_tag(conn, body.tag) if body.tag.strip() else None}
 
 
 @router.post("/rules/preview")
 def preview_rule(body: RuleIn, conn: Db) -> dict:
     """Welche vorhandenen Umsätze trifft die Regel?"""
     _validate_rule(conn, body)
-    rule = _as_rule(body)
+    rule = rules.Rule(id=0, **body.model_dump(exclude={"priority", "active", "tag"}))
     hits = [dict(t) for t in conn.execute("SELECT * FROM transactions ORDER BY booking_date DESC") if rule.matches(dict(t))]
     keys = ("id", "booking_date", "counterparty", "purpose", "amount_cents")
     return {"count": len(hits), "examples": [{k: t[k] for k in keys} for t in hits[:5]]}
@@ -142,29 +144,30 @@ def preview_rule(body: RuleIn, conn: Db) -> dict:
 def create_rule(body: RuleIn, conn: Db) -> dict:
     _validate_rule(conn, body)
     rule_id = conn.execute(
-        """INSERT INTO rules(field, match_type, pattern, amount_min, amount_max, account_id, category_id, priority, active, created_at)
-           VALUES (:field, :match_type, :pattern, :amount_min, :amount_max, :account_id, :category_id, :priority, :active, :created_at)""",
-        {**body.model_dump(), "created_at": db.now_iso()}).lastrowid
-    return {"id": rule_id, "changed": _apply_rules(conn)}
+        """INSERT INTO rules(field, match_type, pattern, amount_min, amount_max, account_id, category_id, tag_id, tax_type,
+                             priority, active, created_at)
+           VALUES (:field, :match_type, :pattern, :amount_min, :amount_max, :account_id, :category_id, :tag_id, :tax_type,
+                   :priority, :active, :created_at)""",
+        {**_values(conn, body), "created_at": db.now_iso()}).lastrowid
+    return {"id": rule_id, "changed": enrich.everything(conn)[0]}
 
 
 @router.put("/rules/{rule_id}")
 def update_rule(rule_id: int, body: RuleIn, conn: Db) -> dict:
     require(conn, "rules", rule_id, "Regel")
     _validate_rule(conn, body)
-    update_row(conn, "rules", rule_id, body.model_dump())
-    return {"ok": True, "changed": _apply_rules(conn)}
+    update_row(conn, "rules", rule_id, _values(conn, body))
+    return {"ok": True, "changed": enrich.everything(conn)[0]}
 
 
 @router.delete("/rules/{rule_id}")
 def delete_rule(rule_id: int, conn: Db) -> dict:
     conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
-    return {"ok": True, "changed": _apply_rules(conn)}
+    return {"ok": True, "changed": enrich.everything(conn)[0]}
 
 
 @router.post("/categorize")
 def run_categorization(conn: Db) -> dict:
-    changed = categorize.recategorize(conn)
-    transfers = link_transfers(conn)
+    changed, transfers = enrich.everything(conn)
     recurring.refresh(conn)
     return {"changed": changed, "transfers": transfers}

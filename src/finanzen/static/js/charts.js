@@ -83,7 +83,7 @@ export function ChartCard({ title, subtitle, legend, table, actions, loading, ch
 }
 
 /** Monatssäulen, eine oder mehrere Reihen. months: ["2026-01"], series: [{label, color, values}] */
-export function ColumnChart({ months, series, height = 240, extraRows, onSelect, label }) {
+export function ColumnChart({ months, series, height = 240, extraRows, onSelect, label, tick = monthTick, heading = monthLong }) {
   const [ref, width] = useWidth();
   const [active, setActive] = useState(null);
   const left = 62, right = 8, top = 12, bottom = 26;
@@ -112,7 +112,7 @@ export function ColumnChart({ months, series, height = 240, extraRows, onSelect,
         <text class="tick" x=${left - 8} y=${y(t) + 4} text-anchor="end">${eur0(t)}</text></g>`)}
       ${months.map((month, i) => {
         const x = left + band * i;
-        const summary = `${monthLong(month)}: ${rows(i).map((r) => `${r.label} ${r.value}`).join(", ")}`;
+        const summary = `${heading(month)}: ${rows(i).map((r) => `${r.label} ${r.value}`).join(", ")}`;
         return html`<g key=${month} class=${`column ${active === i ? "active" : ""} ${onSelect ? "clickable" : ""}`} tabindex="0"
             role=${onSelect ? "link" : "img"} aria-label=${summary}
             onFocus=${() => setActive(i)} onBlur=${() => setActive(null)} onClick=${() => onSelect?.(month)}
@@ -120,12 +120,12 @@ export function ColumnChart({ months, series, height = 240, extraRows, onSelect,
           <rect class="hit" x=${x} y=${top} width=${band} height=${height - top} />
           ${series.map((s, j) => s.values[i] !== 0 && html`<path key=${s.label} fill=${s.color}
             d=${columnPath(x + (band - group) / 2 + j * (bar + 2), bar, y(0), y(s.values[i]))} />`)}
-          ${i % every === 0 && html`<text class="tick" x=${x + band / 2} y=${height - 8} text-anchor="middle">${monthTick(month)}</text>`}
+          ${i % every === 0 && html`<text class="tick" x=${x + band / 2} y=${height - 8} text-anchor="middle">${tick(month)}</text>`}
         </g>`;
       })}
     </svg>`}
     ${active != null && html`<${Tooltip} x=${left + band * active + band / 2 + group / 2} y=${Math.max(40, top_(active))} width=${width}
-      title=${monthLong(months[active])} rows=${rows(active)} note=${onSelect && "Klick zeigt die Umsätze"} />`}
+      title=${heading(months[active])} rows=${rows(active)} note=${onSelect && "Klick zeigt die Umsätze"} />`}
   </div>`;
 }
 
@@ -133,9 +133,10 @@ export function ColumnChart({ months, series, height = 240, extraRows, onSelect,
  * Zeitreihen über Tage.
  * series: [{label, color, points: [{date, value}], area, dashed, width}], gemeinsame Datumsachse aus `dates`.
  * band: [{date, low, high}], reference: {value, label}, marker: {date, label}
+ * snap: nur an Tagen mit einem Wert einrasten, für wenige Werte über einen langen Zeitraum.
  */
 export function LineChart({ dates, series, band, reference, marker, height = 240, label, formatX = dateDe, axis = "months",
-                            fromZero = false, bandLabel, endLabels = false, note }) {
+                            fromZero = false, bandLabel, endLabels = false, note, snap = false }) {
   const [ref, width] = useWidth();
   const [active, setActive] = useState(null);
   const left = 66, right = endLabels ? 84 : 14, top = 16, bottom = 26;
@@ -159,22 +160,29 @@ export function LineChart({ dates, series, band, reference, marker, height = 240
       const step = Math.max(1, Math.ceil(dates.length / Math.max(2, plot / 48)));
       return dates.filter((_, i) => i % step === 0).map((d) => [d, `${Number(d.slice(8))}.${severalMonths ? `${Number(d.slice(5, 7))}.` : ""}`]);
     }
+    if (axis === "years") {
+      const starts = dates.filter((d, i) => i > 0 && d.slice(0, 4) !== dates[i - 1].slice(0, 4));
+      const step = Math.max(1, Math.ceil(starts.length / Math.max(2, plot / 56)));
+      return starts.filter((_, i) => i % step === 0).map((d) => [d, d.slice(0, 4)]);
+    }
     // Bei langen Zeiträumen sind die Tage ausgedünnt: erster vorhandener Tag je Monat.
     const starts = dates.filter((d, i) => i > 0 && d.slice(0, 7) !== dates[i - 1].slice(0, 7));
     const step = Math.max(1, Math.ceil(starts.length / Math.max(2, plot / 56)));
     return starts.filter((_, i) => i % step === 0).map((d) => [d, monthTick(d)]);
   }, [dates, plot, axis]);
 
+  const stops = useMemo(() => dates.map((_, i) => i).filter((i) => !snap || maps.some((m) => m.has(dates[i]))), [dates, maps, snap]);
+  const nearest = (i) => stops.reduce((best, stop) => (Math.abs(stop - i) < Math.abs(best - i) ? stop : best), stops[0]);
   const move = (event) => {
     const position = event.clientX - ref.current.getBoundingClientRect().left - left;
-    const i = Math.round((position / plot) * (dates.length - 1));
-    setActive(Math.max(0, Math.min(dates.length - 1, i)));
+    const i = Math.max(0, Math.min(dates.length - 1, Math.round((position / plot) * (dates.length - 1))));
+    setActive(snap ? nearest(i) : i);
   };
   const keys = (event) => {
     const jump = { ArrowLeft: -1, ArrowRight: 1, PageUp: -30, PageDown: 30 }[event.key];
     if (!jump) return;
     event.preventDefault();
-    setActive((i) => Math.max(0, Math.min(dates.length - 1, (i ?? 0) + jump)));
+    setActive((i) => stops[Math.max(0, Math.min(stops.length - 1, Math.max(0, stops.indexOf(i)) + jump))]);
   };
   useEffect(() => { if (active != null && active >= dates.length) setActive(null); }, [dates.length]);
 
@@ -188,7 +196,7 @@ export function LineChart({ dates, series, band, reference, marker, height = 240
 
   return html`<div class="chart" ref=${ref} style=${`height:${height}px`}>
     ${width > 0 && html`<svg width=${width} height=${height} tabindex="0" role="img" aria-label=${`${label}. Mit den Pfeiltasten Werte ablesen.`}
-        onPointerMove=${move} onPointerLeave=${() => setActive(null)} onKeyDown=${keys} onFocus=${() => setActive((i) => i ?? dates.length - 1)} onBlur=${() => setActive(null)}>
+        onPointerMove=${move} onPointerLeave=${() => setActive(null)} onKeyDown=${keys} onFocus=${() => setActive((i) => i ?? stops[stops.length - 1])} onBlur=${() => setActive(null)}>
       ${ticks.map((t) => html`<g key=${t}>
         <line class=${t === 0 ? "baseline" : "gridline"} x1=${left} x2=${width - right} y1=${y(t)} y2=${y(t)} />
         <text class="tick" x=${left - 8} y=${y(t) + 4} text-anchor="end">${eur0(t)}</text></g>`)}
@@ -214,7 +222,7 @@ export function LineChart({ dates, series, band, reference, marker, height = 240
   </div>`;
 }
 
-/** Rangliste mit waagerechten Balken, eine Farbe. items: [{key, label, value, detail, children}] */
+/** Rangliste mit waagerechten Balken, eine Farbe. items: [{key, label, value, text, detail, children}], text ersetzt den Betrag. */
 export function BarList({ items, color, onSelect, total, limit = 10 }) {
   const [open, setOpen] = useState(new Set());
   const [all, setAll] = useState(false);
@@ -231,7 +239,7 @@ export function BarList({ items, color, onSelect, total, limit = 10 }) {
     <button class="bar-hit" onClick=${() => onSelect?.(item)} title=${`${item.label}: ${eur(item.value)}${total > 0 ? ` (${Math.round((item.value / total) * 100)} %)` : ""}${item.detail ? `, ${item.detail}` : ""}`}>
       <span class="bar-label">${item.label}</span>
       <span class="bar-track"><span class="bar-fill" style=${`width:${Math.max(0, (item.value / max) * 100)}%;background:${color}`}></span></span>
-      <span class="bar-value">${eur0(item.value)}</span>
+      <span class="bar-value">${item.text ?? eur0(item.value)}</span>
     </button>
   </div>`;
   if (!items.length) return html`<p class="empty">Keine Umsätze in diesem Zeitraum.</p>`;
