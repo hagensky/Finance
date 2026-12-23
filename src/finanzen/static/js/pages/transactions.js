@@ -7,7 +7,7 @@ import {
   count, dateDe, eur, html, ibanSpaced, link, query, replaceRoute, signed, today, txName, useApi, useDebounced, useEffect, useForm, useRef,
   useState, useSubmit,
 } from "../util.js";
-import { ReceiptPicker, Receipts, receiptWarning, uploadReceipts } from "../receipts.js";
+import { ReceiptPicker, Receipts, receiptWarning, reportFailed, uploadReceipts } from "../receipts.js";
 
 const LIMIT = 100;
 const TYPE_LABEL = { manual: "Von Hand erfasst", csv: "Datei-Import", fints: "Bankabruf", demo: "Demo" };
@@ -181,7 +181,7 @@ export function TransactionForm({ onClose, onSaved, accountId }) {
   const { busy, error, submit } = useSubmit(async () => {
     if (!values.amount_cents) throw new Error("Bitte einen Betrag eingeben.");
     const { id } = await api("/transactions", { body: { ...values, account_id: Number(values.account_id), category_id: values.category_id ? Number(values.category_id) : null, tax_type: values.tax_type || null } });
-    await uploadReceipts(id, files);
+    reportFailed(await uploadReceipts(id, files));
     await onSaved();
     toast("Umsatz gespeichert.");
     onClose();
@@ -199,7 +199,7 @@ export function TransactionForm({ onClose, onSaved, accountId }) {
       <${TagInput} value=${values.tags} onChange=${(tags) => patch({ tags })} />
       <${Field} label="Steuer" class="full"><${TaxSelect} value=${values.tax_type} onChange=${(v) => patch({ tax_type: v })} /><//>
     </div>
-    <${ReceiptPicker} files=${files} onChange=${setFiles} />
+    <${ReceiptPicker} files=${files} onChange=${setFiles} saving=${busy} />
     ${imported && html`<${Notice}>Dieses Konto wird von der Bank abgerufen. Taucht dieselbe Buchung dort auf, werden beide zusammengeführt.<//>`}
     ${values.booking_date > today() && html`<${Notice}>Das Datum liegt in der Zukunft. Der Umsatz erscheint im Forecast.<//>`}
     <${FormError} error=${error} /><//>`;

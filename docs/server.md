@@ -52,7 +52,7 @@ Passwort und Wiederherstellungsschlüssel kommen aus der Sicherung mit. Danach n
 | `FINANZEN_HTTPS` | `1`, wenn der Zugriff über HTTPS läuft. Das Sitzungs-Cookie wird dann nur verschlüsselt übertragen. |
 | `FINANZEN_HOST`, `FINANZEN_PORT` | Adresse und Port, Standard `127.0.0.1` und `8765` |
 | `FINANZEN_DATA_DIR` | Datenverzeichnis, im Container `/daten` |
-| `FINANZEN_BEHIND_PROXY` | Unterdrückt den Hinweis auf fehlendes HTTPS beim Start. Im Container gesetzt. |
+| `FINANZEN_BEHIND_PROXY` | `1`, wenn ein Webserver davor steht. Schaltet die Demo ohne Anmeldung und den Hinweis auf fehlendes HTTPS beim Start ab. Im Container gesetzt. |
 
 ## Betrieb
 

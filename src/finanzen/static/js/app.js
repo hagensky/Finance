@@ -139,4 +139,5 @@ function App() {
 render(html`<${App} />`, document.getElementById("app"));
 
 // Eine Datei neben der Ablagefläche fallen zu lassen, würde sie statt der Anwendung öffnen und ungespeicherte Eingaben verwerfen.
-for (const type of ["dragover", "drop"]) addEventListener(type, (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+// Dateifelder nehmen abgelegte Dateien selbst an.
+for (const type of ["dragover", "drop"]) addEventListener(type, (e) => { if (e.dataTransfer?.types.includes("Files") && !e.target.closest?.('input[type="file"]')) e.preventDefault(); });

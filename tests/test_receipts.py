@@ -125,6 +125,42 @@ def test_large_backups_make_room_but_the_latest_stay(vault, monkeypatch):
     assert [p.stem[-1] for p in kept] == ["6", "5", "4", "3", "2"]
 
 
+def test_locked_old_backup_does_not_stop_the_new_one(vault, monkeypatch):
+    """Unter Windows lässt sich eine Sicherung nicht löschen, solange sie jemand herunterlädt. Import und Abruf gehen trotzdem weiter."""
+    monkeypatch.setattr(backup, "MAX_TOTAL_BYTES", 1)
+    for number in range(5):
+        backup.create_backup(vault, str(number))
+    remove = Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path.stem.endswith("-0"):
+            raise PermissionError(32, "in Benutzung")
+        remove(path, *args, **kwargs)
+
+    with monkeypatch.context() as locked:
+        locked.setattr(Path, "unlink", unlink)
+        assert backup.create_backup(vault, "5").exists()
+        assert len(backup.list_backups(vault.backup_dir, vault.path.stem)) == 6
+    backup.create_backup(vault, "6")  # beim nächsten Mal
+    assert [p.stem[-1] for p in backup.list_backups(vault.backup_dir, vault.path.stem)] == ["6", "5", "4", "3", "2"]
+
+
+def test_undo_warns_only_about_receipts_that_disappear(client, bought):
+    """Der Import ergänzt den von Hand erfassten Umsatz und bringt einen neuen mit. Nur dessen Beleg verschwindet mit ihm."""
+    attach(client, bought, "Rechnung.pdf", PDF)
+    account = client.get("/api/accounts").json()[0]["id"]
+    with client.app.state.vault.session() as conn:
+        ingest.ingest(conn, account, statement(tx("2026-12-01", -49.99, "Elektromarkt", "Kartenzahlung"), tx("2026-12-02", -5, "Kiosk")), "csv", "t")
+    [item] = client.get("/api/imports").json()
+    assert (item["current_count"], item["receipt_count"]) == (2, 0)
+    kiosk = next(t["id"] for t in client.get("/api/transactions").json()["items"] if t["counterparty"] == "Kiosk")
+    attach(client, kiosk, "Bon.png", PNG)
+    [item] = client.get("/api/imports").json()
+    assert item["receipt_count"] == 1
+    assert client.delete(f"/api/imports/{item['id']}").json() == {"deleted": 1, "restored": 1}
+    assert names(client, bought) == ["Rechnung.pdf"] and client.get("/api/transactions", params={"receipt": "yes"}).json()["total"] == 1
+
+
 def test_receipt_follows_its_transaction(conn):
     """Die Bankbuchung übernimmt den von Hand erfassten Umsatz samt Beleg, auch nach der Rücknahme bleibt er."""
     account = conn.execute("INSERT INTO accounts(name, type, created_at) VALUES ('Giro', 'giro', 'x')").lastrowid

@@ -52,7 +52,11 @@ def create_backup(vault: Vault, reason: str = "manuell") -> Path:
             source.close()
         _pack(folder, target, {DATABASE: folder / DATABASE, KEYFILE: vault.key_path})
     for old in _surplus(list_backups(vault.backup_dir, vault.path.stem)):
-        old.unlink()
+        try:
+            old.unlink(missing_ok=True)
+        except OSError as exc:
+            # Unter Windows gesperrt, solange sie etwa heruntergeladen wird. Die neue Sicherung gibt es trotzdem.
+            log.warning("Alte Sicherung nicht gelöscht (%s)", type(exc).__name__)
     return target
 
 

@@ -59,7 +59,9 @@ def list_imports(conn: Db) -> list[dict]:
     return db.rows(conn.execute(
         """SELECT i.id, i.account_id, i.source, i.label, i.new_count, i.duplicate_count, i.created_at, a.name AS account_name,
                   (SELECT COUNT(*) FROM transactions t WHERE t.import_id = i.id) AS current_count,
-                  (SELECT COUNT(*) FROM receipts b JOIN transactions t ON t.id = b.transaction_id WHERE t.import_id = i.id) AS receipt_count,
+                  -- Nur was beim Zurücknehmen verschwindet. Von Hand erfasste Umsätze bleiben samt Beleg, siehe `ingest.undo_import`.
+                  (SELECT COUNT(*) FROM receipts b JOIN transactions t ON t.id = b.transaction_id
+                    WHERE t.import_id = i.id AND t.merged_original IS NULL AND t.created_at >= i.created_at) AS receipt_count,
                   EXISTS (SELECT 1 FROM balance_anchors b WHERE b.import_id = i.id) AS has_balance
              FROM imports i LEFT JOIN accounts a ON a.id = i.account_id ORDER BY i.id DESC LIMIT 100"""))
 

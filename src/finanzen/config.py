@@ -39,6 +39,8 @@ class Config:
     allowed_hosts: tuple[str, ...] = ()
     # Hinter einem HTTPS-Proxy einschalten: Session-Cookie wird nur verschlüsselt übertragen.
     https: bool = False
+    # Ein vorgeschalteter Webserver reicht Anfragen von außen weiter, auch wenn hier nur 127.0.0.1 zu sehen ist.
+    behind_proxy: bool = False
     # Demo-Modus: erfundene Daten in eigener Datenbank, simulierte Bank, kein Login.
     demo: bool = False
     # Per Doppelklick gestartet, ohne Konsole: Die Oberfläche braucht dann einen Knopf zum Beenden.
@@ -63,7 +65,7 @@ class Config:
     @property
     def local_only(self) -> bool:
         """Nur auf diesem Rechner erreichbar. Dann lässt sich die Demo auch aus der Oberfläche öffnen, ganz ohne Anmeldung."""
-        return is_loopback(self.host) and not self.allowed_hosts and not self.https
+        return is_loopback(self.host) and not (self.allowed_hosts or self.https or self.behind_proxy)
 
     def validate(self) -> None:
         if self.demo and not is_loopback(self.host) and not os.environ.get("FINANZEN_DEMO_PUBLIC"):
@@ -81,6 +83,7 @@ class Config:
                 h.strip() for h in env.get("FINANZEN_ALLOWED_HOSTS", "").split(",") if h.strip()
             ),
             "https": env.get("FINANZEN_HTTPS", "").lower() in ("1", "true", "ja", "yes"),
+            "behind_proxy": bool(env.get("FINANZEN_BEHIND_PROXY")),
         }
         if env.get("FINANZEN_DATA_DIR"):
             values["data_dir"] = Path(env["FINANZEN_DATA_DIR"]).expanduser()

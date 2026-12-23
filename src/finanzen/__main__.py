@@ -151,7 +151,7 @@ def _start(config: Config, open_browser: bool) -> None:
         print(f"  Oberfläche: {url}")
         print(f"  Daten:      {config.data_dir}")
         print("  Beenden mit Strg+C\n")
-        if not is_loopback(config.host) and not config.https and not os.environ.get("FINANZEN_BEHIND_PROXY"):
+        if not is_loopback(config.host) and not config.https and not config.behind_proxy:
             print("  Achtung: ohne HTTPS im Netzwerk erreichbar. Siehe docs/server.md.\n")
 
         def ready() -> None:

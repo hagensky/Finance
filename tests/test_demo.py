@@ -99,7 +99,7 @@ def test_closed_demo_leads_back(client):
     assert response.status_code == 307 and response.headers["location"] == "/"
 
 
-@pytest.mark.parametrize("extra", [{"host": "0.0.0.0"}, {"allowed_hosts": ("finanzen.example.org",)}, {"https": True}])
+@pytest.mark.parametrize("extra", [{"host": "0.0.0.0"}, {"allowed_hosts": ("finanzen.example.org",)}, {"https": True}, {"behind_proxy": True}])
 def test_no_demo_on_a_server(tmp_path, extra):
     with TestClient(create_app(Config(data_dir=tmp_path, **extra)), base_url="http://localhost", headers=HEADERS) as server:
         assert not server.get("/api/session").json()["demo_offered"]

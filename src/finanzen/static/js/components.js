@@ -148,8 +148,8 @@ let showConfirm, showToast, showPicker;
 
 /** Rückfrage vor nicht umkehrbaren Aktionen. Liefert true oder false. */
 export const confirmAction = (options) => new Promise((resolve) => showConfirm({ ...options, resolve }));
-/** Kurze Meldung unten rechts, auf Wunsch mit Aktion: {label, run} */
-export const toast = (text, { kind = "success", action } = {}) => showToast({ text, kind, action });
+/** Kurze Meldung unten rechts, auf Wunsch mit Aktion: {label, run}. Mit `stay` bleibt sie, bis sie jemand schließt. */
+export const toast = (text, { kind = "success", action, stay } = {}) => showToast({ text, kind, action, stay });
 /** Kategorie wählen. Liefert die ID, null (keine Kategorie) oder undefined (abgebrochen). */
 export const pickCategory = (anchor, current, kind) =>
   new Promise((resolve) => showPicker({ rect: anchor.getBoundingClientRect(), current, kind, resolve, anchor }));
@@ -162,8 +162,8 @@ export function Overlays() {
   showPicker = (next) => setPicker((old) => { old?.resolve(undefined); return next; });
   showToast = (item) => {
     const id = Math.random();
-    setToasts((all) => [...all.slice(-2), { ...item, id }]);
-    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), item.action ? 12000 : 5000);
+    setToasts((all) => [...all.filter((t, i) => t.stay || i >= all.length - 2), { ...item, id }]);
+    if (!item.stay) setTimeout(() => dismiss(id), item.action ? 12000 : 5000);
   };
   const answer = (value) => { confirm.resolve(value); setConfirm(null); };
   const dismiss = (id) => setToasts((all) => all.filter((t) => t.id !== id));
