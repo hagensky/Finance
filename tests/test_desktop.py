@@ -264,6 +264,9 @@ def test_setup_from_a_backup(anonymous, saved):
 def test_strangers_cannot_restore(client, saved):
     client.cookies.clear()
     assert send(client, "/api/setup/restore", saved, secret="altes-passwort").status_code == 409
+    # Abgelehnt, bevor der Inhalt gelesen wird: Sonst könnte jeder den Server mit großen Dateien füllen.
+    broken = client.post("/api/setup/restore", content=b"kaputt", headers={"Content-Type": "multipart/form-data"})
+    assert broken.status_code == 409
     assert send(client, "/api/restore", saved, secret="altes-passwort").status_code == 401
 
 

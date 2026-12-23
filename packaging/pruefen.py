@@ -196,6 +196,10 @@ class Check:
         api("POST", "/imports/commit", file=["auszug.xml", samples.CAMT])
         assert api("GET", "/transactions")["total"] > 3
         self.done("Kontoauszüge importiert (CSV und XML)")
+        before = time.monotonic()
+        for _ in range(10):
+            api("GET", "/dashboard")
+        self.done(f"Übersicht lädt in {(time.monotonic() - before) * 100:.0f} ms")
         # Port 9 nimmt niemand an: Die Meldung zeigt, dass die Bankanbindung bis zum Verbindungsaufbau kommt.
         connection = api("POST", "/bank/connections", {"name": "Prüfung", "login_name": "erfunden", "url": "https://127.0.0.1:9/"})
         api("PUT", "/settings", {"fints_product_id": "ERFUNDEN"})

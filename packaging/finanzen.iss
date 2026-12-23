@@ -16,10 +16,10 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-; So wenig Fragen wie möglich: nur Desktop-Symbol, dann „Installieren“.
+; Keine Fragen: eine Seite mit „Installieren“, danach „Fertigstellen“.
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
+DisableReadyMemo=yes
 CloseApplications=force
 RestartApplications=no
 SetupIconFile=finanzen.ico
@@ -33,9 +33,6 @@ OutputBaseFilename=Finanzen-Setup
 [Languages]
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
-[Tasks]
-Name: "desktop"; Description: "Symbol auf dem Desktop anlegen"
-
 [InstallDelete]
 ; Beim Aktualisieren keine Reste der alten Version mitschleppen. Die Finanzdaten liegen woanders.
 Type: filesandordirs; Name: "{app}\_internal"
@@ -46,7 +43,7 @@ Source: "..\dist\Finanzen\*"; DestDir: "{app}"; Flags: recursesubdirs ignorevers
 [Icons]
 Name: "{autoprograms}\Finanzen\Finanzen"; Filename: "{app}\Finanzen.exe"
 Name: "{autoprograms}\Finanzen\Finanzen ausprobieren (erfundene Daten)"; Filename: "{app}\Finanzen.exe"; Parameters: "--demo"
-Name: "{autodesktop}\Finanzen"; Filename: "{app}\Finanzen.exe"; Tasks: desktop
+Name: "{autodesktop}\Finanzen"; Filename: "{app}\Finanzen.exe"
 
 [Run]
 Filename: "{app}\Finanzen.exe"; Description: "Finanzen jetzt starten"; Flags: postinstall nowait skipifsilent

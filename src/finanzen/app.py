@@ -6,6 +6,7 @@ import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -55,6 +56,8 @@ def create_app(config: Config) -> FastAPI:
                 return JSONResponse({"detail": "Anfrage abgelehnt."}, 403)
             if not config.demo and path not in auth_routes.PUBLIC_PATHS and not auth_routes.logged_in(request):
                 return JSONResponse({"detail": "Bitte anmelden."}, 401)
+            if path == auth_routes.RESTORE_AT_SETUP and not await run_in_threadpool(auth_routes.nothing_to_protect, vault, config):
+                return JSONResponse({"detail": "Bitte zuerst anmelden. Danach geht es unter „Einstellungen“ bei „Sicherungen“."}, 409)
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Content-Type-Options"] = "nosniff"

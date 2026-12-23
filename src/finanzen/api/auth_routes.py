@@ -16,7 +16,8 @@ from ..vault import Locked, Vault, VaultError
 from .deps import Cfg, Db, OpenVault
 
 router = APIRouter(prefix="/api", tags=["Anmeldung"])
-PUBLIC_PATHS = {"/api/session", "/api/setup", "/api/login", "/api/recover", "/api/setup/restore", "/api/quit"}
+RESTORE_AT_SETUP = "/api/setup/restore"
+PUBLIC_PATHS = {"/api/session", "/api/setup", "/api/login", "/api/recover", RESTORE_AT_SETUP, "/api/quit"}
 
 
 class Password(BaseModel):
@@ -132,12 +133,15 @@ BackupFile = Annotated[UploadFile | None, File()]
 BackupSecret = Annotated[str, Form()]
 
 
+def nothing_to_protect(vault: Vault, config) -> bool:
+    """Vor der Einrichtung, oder wenn sich nichts mehr öffnen lässt. app.py prüft das, bevor es eine Datei annimmt."""
+    return not config.demo and (vault.needs_setup or vault.is_damaged)
+
+
 @router.post("/setup/restore")
 def restore_at_setup(request: Request, response: Response, vault: OpenVault, config: Cfg, file: BackupFile = None,
                      name: Annotated[str, Form()] = "", secret: BackupSecret = "") -> dict:
-    """Ohne Anmeldung nur, solange es nichts zu schützen gibt: vor der Einrichtung oder wenn nichts mehr zu öffnen ist."""
-    if config.demo or not (vault.needs_setup or vault.is_damaged):
-        raise HTTPException(409, "Bitte zuerst anmelden. Danach geht es unter „Einstellungen“ bei „Sicherungen“.")
+    """Ohne Anmeldung, siehe `nothing_to_protect`."""
     return _restore(request, response, vault, config, file, name, secret)
 
 
