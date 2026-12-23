@@ -6,12 +6,14 @@ import argparse
 import getpass
 import os
 import tempfile
-import threading
 import webbrowser
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import __version__
 from .config import Config, is_loopback
+from .instance import Instance, local_url, open_socket
 from .keyfile import PASSWORD, RECOVERY, WrongSecret
 from .services.backup import create_backup, list_backups
 from .services.restore import restore
@@ -80,16 +82,29 @@ def _backup(vault: Vault) -> None:
 
 
 def _restore(config: Config, source: Path | None) -> None:
-    if source is None:
-        source = _choose_backup(config)
-    if not source.is_file():
-        raise SystemExit(f"Die Datei {source} gibt es nicht.")
-    print("Bitte vorher die Anwendung beenden. Der bisherige Stand wird unter „backups“ aufgehoben.")
-    result = restore(config, source, getpass.getpass("Passwort dieser Sicherung oder Wiederherstellungsschlüssel: "))
-    _show_recovery_key(result.vault, result.recovery_key)
+    with _only_instance(config, "Die Anwendung läuft noch. Bitte zuerst beenden, oder die Sicherung dort unter „Einstellungen“ einspielen."):
+        if source is None:
+            source = _choose_backup(config)
+        if not source.is_file():
+            raise SystemExit(f"Die Datei {source} gibt es nicht.")
+        print("Der bisherige Stand wird unter „backups“ aufgehoben.")
+        vault = Vault(config)
+        result = restore(vault, source, getpass.getpass("Passwort dieser Sicherung oder Wiederherstellungsschlüssel: "))
+        _show_recovery_key(vault, result.recovery_key)
     print("Wiederhergestellt. Es gilt wieder das Passwort vom Zeitpunkt der Sicherung.")
     if result.previous:
         print(f"Der bisherige Stand liegt in {result.previous}")
+
+
+@contextmanager
+def _only_instance(config: Config, message: str) -> Iterator[Instance]:
+    instance = Instance(config.data_dir)
+    if not instance.acquire():
+        raise SystemExit(message)
+    try:
+        yield instance
+    finally:
+        instance.release()
 
 
 def _choose_backup(config: Config) -> Path:
@@ -114,23 +129,37 @@ def _show_recovery_key(vault: Vault, recovery_key: str | None) -> None:
 
 
 def _start(config: Config, open_browser: bool) -> None:
-    import uvicorn
-
     from .app import create_app
+    from .server import Server
 
-    app = create_app(config)
-    local_url = f"http://{'localhost' if is_loopback(config.host) or config.host == '0.0.0.0' else config.host}:{config.port}"  # noqa: S104
-    print(f"\n  Finanzen {__version__}{' – DEMO mit erfundenen Daten' if config.demo else ''}")
-    print(f"  Oberfläche: {local_url}")
-    print(f"  Daten:      {config.data_dir}")
-    print("  Beenden mit Strg+C\n")
-    if not is_loopback(config.host) and not config.https and not os.environ.get("FINANZEN_BEHIND_PROXY"):
-        print("  Achtung: ohne HTTPS im Netzwerk erreichbar. Siehe docs/server.md.\n")
-    if open_browser and is_loopback(config.host) and not os.environ.get("CI"):
-        threading.Timer(1.2, webbrowser.open, args=(local_url,)).start()
-    # Zugriffsprotokoll aus: Suchbegriffe und Zeiträume gehören nicht in Logdateien.
-    uvicorn.run(app, host=config.host, port=config.port, log_level="warning", access_log=False,
-                proxy_headers=False, server_header=False)
+    running = Instance(config.data_dir).running_url()
+    if running:
+        if open_browser:
+            webbrowser.open(running)
+        raise SystemExit(f"Die Anwendung läuft schon unter {running}.")
+    with _only_instance(config, "Die Anwendung läuft schon.") as instance:
+        try:
+            sock = open_socket(config.host, config.port)
+        except OSError as exc:
+            raise SystemExit(f"Port {config.port} ist belegt oder nicht erlaubt. Mit --port lässt sich ein anderer wählen.") from exc
+        app = create_app(config)
+        app.state.instance_id = instance.id
+        port = sock.getsockname()[1]
+        local = is_loopback(config.host) or config.host == "0.0.0.0"  # noqa: S104
+        url = local_url(port) if local else f"http://{config.host}:{port}"
+        print(f"\n  Finanzen {__version__}{' – DEMO mit erfundenen Daten' if config.demo else ''}")
+        print(f"  Oberfläche: {url}")
+        print(f"  Daten:      {config.data_dir}")
+        print("  Beenden mit Strg+C\n")
+        if not is_loopback(config.host) and not config.https and not os.environ.get("FINANZEN_BEHIND_PROXY"):
+            print("  Achtung: ohne HTTPS im Netzwerk erreichbar. Siehe docs/server.md.\n")
+
+        def ready() -> None:
+            instance.announce(port)
+            if open_browser and is_loopback(config.host) and not os.environ.get("CI"):
+                webbrowser.open(url)
+
+        Server(app, ready).run(sockets=[sock])
 
 
 if __name__ == "__main__":

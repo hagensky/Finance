@@ -29,8 +29,8 @@ SUFFIX, OLD_SUFFIX = ".sicherung", ".db"
 DATABASE, WAL, KEYFILE = "finanzen.db", "finanzen.db-wal", "finanzen.schluessel"
 _README = """Sicherung der Anwendung „Finanzen“, verschlüsselt mit SQLCipher 4.
 
-Einspielen: Anwendung beenden, dann im Programmordner
-    uv run finanzen wiederherstellen DATEI
+Einspielen: in der Anwendung unter „Einstellungen“ bei „Sicherungen“, auf einem neuen Rechner gleich beim ersten
+Start über „Ich habe schon eine Sicherung“.
 
 Gebraucht wird das Passwort vom Zeitpunkt der Sicherung oder der Wiederherstellungsschlüssel.
 """
@@ -40,7 +40,7 @@ def create_backup(vault: Vault, reason: str = "manuell") -> Path:
     """Konsistente Kopie im laufenden Betrieb; alte Sicherungen werden aufgeräumt."""
     key = vault.key
     target = _target(vault, reason)
-    with work_folder(vault.backup_dir) as folder:
+    with vault.access(), work_folder(vault.backup_dir) as folder:
         source, destination = db.open_file(vault.path, key), db.open_file(folder / DATABASE, key)
         try:
             source.backup(destination)

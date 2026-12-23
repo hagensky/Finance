@@ -45,7 +45,7 @@ function Page({ component: Component, params }) {
   return html`<${Component} params=${params} />`;
 }
 
-function Shell({ session, onLogout, onRecoveryKey }) {
+function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const [route, setRoute] = useState(readRoute);
   const [shared, setShared] = useState(null);
   const reload = useCallback(async () => {
@@ -71,7 +71,9 @@ function Shell({ session, onLogout, onRecoveryKey }) {
         ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${current[0]} />`)}
         <div class="nav-label">Verwalten</div>
         ${ADMIN.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${current[0]} />`)}
-        ${!session.demo && html`<div class="sidebar-foot"><button class="quiet" onClick=${onLogout}><${Icon} name="logout" />Abmelden</button></div>`}
+        ${(!session.demo || onQuit) && html`<div class="sidebar-foot">
+          ${!session.demo && html`<button class="quiet" onClick=${onLogout}><${Icon} name="logout" />Abmelden</button>`}
+          ${onQuit && html`<button class="quiet" onClick=${onQuit}><${Icon} name="power" />Beenden</button>`}</div>`}
       </nav>
       <div>
         ${session.demo && html`<div class="demo-bar"><strong>Demo-Modus:</strong> Alle Personen, Konten und Umsätze sind erfunden. Änderungen werden beim Beenden verworfen.</div>`}
@@ -85,6 +87,7 @@ function Shell({ session, onLogout, onRecoveryKey }) {
 function App() {
   const [session, setSession] = useState(null);
   const [error, setError] = useState(null);
+  const [ended, setEnded] = useState(false);
   const [recoveryKey, setRecoveryKey] = useState(null); // steht nur hier, bis er notiert ist
   const check = useCallback(() => api("/session").then((s) => { setSession(s); setError(null); }, (e) => setError(e.message)), []);
   useEffect(() => {
@@ -92,15 +95,28 @@ function App() {
     addEventListener("finanzen:logged-out", check);
     return () => removeEventListener("finanzen:logged-out", check);
   }, []);
+  // Ohne Konsole beendet sich das Programm, wenn sich länger keine offene Seite meldet.
+  useEffect(() => {
+    if (!session?.desktop || ended) return undefined;
+    let missed = 0;
+    const timer = setInterval(() => api("/session").then(() => { missed = 0; }, (e) => { if (e.status === 0 && (missed += 1) > 1) setEnded(true); }), 60000);
+    return () => clearInterval(timer);
+  }, [session?.desktop, ended]);
+  const quit = () => api("/quit", { method: "POST" }).then(() => setEnded(true), (e) => setError(e.message));
+  if (ended) {
+    return html`<div class="login"><div class="card"><div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
+      <p><strong>Finanzen ist beendet.</strong> Deine Daten sind gesperrt, du kannst diese Seite schließen.</p>
+      <p class="muted">Zum Weiterarbeiten öffne Finanzen wieder über das Symbol auf dem Desktop oder im Startmenü.</p></div></div>`;
+  }
   if (error) {
     return html`<div class="login"><div class="card"><${Notice} kind="error">${error}<//><button onClick=${check}>Erneut versuchen</button></div></div>`;
   }
   if (!session) return html`<${Spinner} />`;
-  if (!session.authenticated) return html`<${Login} session=${session} onDone=${(key) => { setRecoveryKey(key); return check(); }} />`;
+  if (!session.authenticated) return html`<${Login} session=${session} onQuit=${session.desktop && quit} onDone=${(key) => { setRecoveryKey(key); return check(); }} />`;
   if (recoveryKey) return html`<${ShowRecoveryKey} value=${recoveryKey} onDone=${() => { setRecoveryKey(null); return check(); }} />`;
   if (session.recovery_pending) return html`<${RenewRecoveryKey} onKey=${setRecoveryKey} />`;
   const logout = () => api("/logout", { method: "POST" }).then(check);
-  return html`<${Shell} session=${session} onLogout=${logout} onRecoveryKey=${setRecoveryKey} />`;
+  return html`<${Shell} session=${session} onLogout=${logout} onRecoveryKey=${setRecoveryKey} onQuit=${session.desktop && quit} />`;
 }
 
 render(html`<${App} />`, document.getElementById("app"));

@@ -120,6 +120,12 @@ class SyncManager:
     def forget_pin(self, connection_id: int) -> None:
         self._pins.pop(connection_id, None)
 
+    def forget_all_pins(self) -> None:
+        self._pins.clear()
+
+    def busy(self) -> bool:
+        return any(not s.finished for s in list(self._sessions.values()))
+
     def get(self, session_id: str) -> SyncSession | None:
         return self._sessions.get(session_id)
 

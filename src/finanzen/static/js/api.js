@@ -17,7 +17,7 @@ export async function api(path, { method, body, form } = {}) {
   try {
     response = await fetch(`/api${path}`, options);
   } catch {
-    throw new ApiError("Die Anwendung ist nicht erreichbar. Läuft „finanzen“ noch?", 0);
+    throw new ApiError("Finanzen läuft nicht mehr. Bitte neu starten.", 0);
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) {

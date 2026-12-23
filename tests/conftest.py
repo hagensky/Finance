@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import date
 
 import pytest
@@ -50,6 +51,11 @@ def client(anonymous):
 def vault(client):
     """Entsperrte Datenbank hinter `client`."""
     return client.app.state.vault
+
+
+def is_private(path) -> bool:
+    """Nur der Besitzer darf hinein. Unter Windows sorgt dafür der Benutzerordner, einzelne Dateien haben keine solchen Rechte."""
+    return os.name == "nt" or path.stat().st_mode & 0o077 == 0
 
 
 def tx(day: str, euros: float, who: str = "", what: str = "", **extra) -> RawTransaction:

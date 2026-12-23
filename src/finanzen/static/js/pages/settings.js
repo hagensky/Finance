@@ -1,6 +1,7 @@
 import { api } from "../api.js";
-import { Field, FormError, MoneyInput, Notice, PageHead, Segmented, Spinner, toast, useStore } from "../components.js";
+import { Field, FormError, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, toast, useStore } from "../components.js";
 import { html, useApi, useForm, useState, useSubmit } from "../util.js";
+import { RestoreFields, backupLabel, useRestore } from "./login.js";
 
 export function Settings() {
   const { session } = useStore();
@@ -60,10 +61,25 @@ function RecoveryKey() {
 }
 
 function Backups() {
+  const { session } = useStore();
   const { data, reload } = useApi("/backups");
+  const [restoring, setRestoring] = useState(null); // Name aus der Liste, "" für eine Datei
   const { busy, error, submit } = useSubmit(async () => { await api("/backups", { method: "POST" }); await reload(); toast("Sicherung angelegt."); });
   return html`<section class="card stack"><div class="row spread"><h2>Sicherungen</h2><button class="small" disabled=${busy} onClick=${submit}>Jetzt sichern</button></div>
-    <p class="muted">Vor jedem Import und Bankabruf wird automatisch gesichert, die letzten 20 bleiben erhalten. Kopiere ab und zu eine auf ein anderes Laufwerk. Zum Öffnen braucht es das Passwort vom Zeitpunkt der Sicherung.</p><${FormError} error=${error} />
-    ${data?.length ? html`<ul class="simple-list">${data.slice(0, 8).map((b) => html`<li key=${b.name}><span class="grow" title=${b.name}>${b.name}</span>${!b.encrypted && html`<span class="tag warning">Unverschlüsselt</span>`}<span class="muted">${Math.max(1, Math.round(b.size / 1024))} KB</span>
-      <a href=${`api/backups/${b.name}`} download>Herunterladen</a></li>`)}</ul>` : html`<p class="empty">Noch keine Sicherung.</p>`}</section>`;
+    <p class="muted">Vor jedem Import und Bankabruf wird automatisch gesichert, die letzten 20 bleiben erhalten. Lade ab und zu eine herunter und lege sie auf ein anderes Laufwerk.</p><${FormError} error=${error} />
+    ${data?.length ? html`<ul class="simple-list">${data.slice(0, 8).map((b) => html`<li key=${b.name}><span class="grow" title=${b.name}>${backupLabel(b.name)}</span>${!b.encrypted && html`<span class="tag warning">Unverschlüsselt</span>`}<span class="muted">${Math.max(1, Math.round(b.size / 1024))} KB</span>
+      <a href=${`api/backups/${b.name}`} download>Herunterladen</a>${!session.demo && html`<button class="link" onClick=${() => setRestoring(b.name)}>Einspielen</button>`}</li>`)}</ul>` : html`<p class="empty">Noch keine Sicherung.</p>`}
+    ${!session.demo && html`<div><button onClick=${() => setRestoring("")}>Sicherung aus Datei einspielen</button></div>`}
+    ${restoring != null && html`<${RestoreDialog} name=${restoring} onClose=${() => setRestoring(null)} />`}</section>`;
+}
+
+function RestoreDialog({ name, onClose }) {
+  const { showRecoveryKey } = useStore();
+  const { field, setFile, busy, error, submit } = useRestore("/restore", (recoveryKey) => {
+    if (recoveryKey) showRecoveryKey(recoveryKey);
+    else { location.hash = ""; location.reload(); }
+  }, name);
+  return html`<${Modal} title="Sicherung einspielen" onClose=${onClose} onSubmit=${submit} footer=${html`<button type="button" onClick=${onClose}>Abbrechen</button><button class="primary" disabled=${busy}>${busy ? "Einen Moment …" : "Einspielen"}</button>`}>
+    <p>${name ? html`Finanzen kehrt zum Stand vom <strong>${backupLabel(name)}</strong> zurück.` : "Finanzen übernimmt den Stand aus der Datei."} Alles, was danach dazukam, verschwindet aus der Ansicht. Der jetzige Stand wird vorher gesichert und lässt sich genauso zurückholen.</p>
+    <${RestoreFields} field=${field} setFile=${setFile} name=${name} /><${FormError} error=${error} /><//>`;
 }

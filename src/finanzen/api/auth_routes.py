@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 
 from .. import __version__, auth, db
 from ..keyfile import RECOVERY, WrongSecret
+from ..services.backup import list_backups, work_folder
+from ..services.restore import restore
 from ..vault import Locked, Vault, VaultError
 from .deps import Cfg, Db, OpenVault
 
 router = APIRouter(prefix="/api", tags=["Anmeldung"])
-PUBLIC_PATHS = {"/api/session", "/api/setup", "/api/login", "/api/recover"}
+PUBLIC_PATHS = {"/api/session", "/api/setup", "/api/login", "/api/recover", "/api/setup/restore", "/api/quit"}
 
 
 class Password(BaseModel):
@@ -47,7 +51,7 @@ def _start_session(response: Response, vault: Vault, config) -> None:
 
 
 @contextmanager
-def _guarded(request: Request, wrong: str) -> Iterator[None]:
+def _guarded(request: Request, wrong: str, status: int = 401) -> Iterator[None]:
     """Geheimnis prüfen: Fehlversuche bremsen, Fehler verständlich melden."""
     throttle: auth.LoginThrottle = request.app.state.throttle
     wait = throttle.seconds_blocked()
@@ -57,7 +61,7 @@ def _guarded(request: Request, wrong: str) -> Iterator[None]:
         yield
     except WrongSecret as exc:
         throttle.failed()
-        raise HTTPException(401, wrong) from exc
+        raise HTTPException(status, wrong) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except VaultError as exc:
@@ -68,14 +72,19 @@ def _guarded(request: Request, wrong: str) -> Iterator[None]:
 @router.get("/session")
 def session(request: Request, config: Cfg, vault: OpenVault) -> dict:
     state = {"version": __version__, "demo": config.demo, "setup_required": False, "authenticated": True,
-             "recovery_pending": False, "encrypts_on_login": False}
+             "recovery_pending": False, "encrypts_on_login": False, "damaged": False, "backups": [],
+             "desktop": config.desktop, "instance": request.app.state.instance_id}
     if config.demo:
         return state
     if logged_in(request):
         with vault.session() as conn:
             state["recovery_pending"] = db.get_setting(conn, "recovery_confirmed") != "1"
         return state
-    return {**state, "authenticated": False, "setup_required": vault.needs_setup, "encrypts_on_login": vault.is_plain}
+    damaged = vault.is_damaged
+    # Ohne Anmeldung nur die Namen, also Zeitpunkte: Sonst müsste man die Dateien selbst im Datenverzeichnis suchen.
+    backups = [p.name for p in list_backups(config.backup_dir, config.db_path.stem)] if damaged else []
+    return {**state, "authenticated": False, "setup_required": vault.needs_setup, "encrypts_on_login": vault.is_plain,
+            "damaged": damaged, "backups": backups}
 
 
 @router.post("/setup")
@@ -114,6 +123,57 @@ def recover(body: Recovery, request: Request, response: Response, vault: OpenVau
 def logout(request: Request, response: Response, conn: Db) -> dict:
     auth.end_session(conn, request.cookies.get(auth.COOKIE))
     response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+# --- Sicherung einspielen -------------------------------------------------------------------------
+
+BackupFile = Annotated[UploadFile | None, File()]
+BackupSecret = Annotated[str, Form()]
+
+
+@router.post("/setup/restore")
+def restore_at_setup(request: Request, response: Response, vault: OpenVault, config: Cfg, file: BackupFile = None,
+                     name: Annotated[str, Form()] = "", secret: BackupSecret = "") -> dict:
+    """Ohne Anmeldung nur, solange es nichts zu schützen gibt: vor der Einrichtung oder wenn nichts mehr zu öffnen ist."""
+    if config.demo or not (vault.needs_setup or vault.is_damaged):
+        raise HTTPException(409, "Bitte zuerst anmelden. Danach geht es unter „Einstellungen“ bei „Sicherungen“.")
+    return _restore(request, response, vault, config, file, name, secret)
+
+
+@router.post("/restore")
+def restore_backup(request: Request, response: Response, vault: OpenVault, config: Cfg, file: BackupFile = None,
+                   name: Annotated[str, Form()] = "", secret: BackupSecret = "") -> dict:
+    if config.demo:
+        raise HTTPException(409, "Im Demo-Modus lassen sich keine Sicherungen einspielen.")
+    return _restore(request, response, vault, config, file, name, secret)
+
+
+def _restore(request: Request, response: Response, vault: Vault, config, file: UploadFile | None, name: str, secret: str) -> dict:
+    """Aus der Liste (`name`) oder als hochgeladene Datei."""
+    if request.app.state.sync.busy():
+        raise HTTPException(409, "Gerade läuft ein Bankabruf. Bitte warte, bis er fertig ist.")
+    with _guarded(request, "Das Passwort passt nicht zu dieser Sicherung.", status=403), work_folder(config.data_dir) as folder:
+        if file is not None:
+            source = folder / "hochgeladen"
+            with source.open("wb") as target:
+                shutil.copyfileobj(file.file, target)
+        else:
+            source = next((p for p in list_backups(config.backup_dir, config.db_path.stem) if p.name == name), None)
+            if source is None:
+                raise HTTPException(404, "Sicherung nicht gefunden.")
+        result = restore(vault, source, secret)
+    request.app.state.sync.forget_all_pins()  # gehören zu den Bankverbindungen des vorigen Stands
+    _start_session(response, vault, config)
+    return {"recovery_key": result.recovery_key}
+
+
+@router.post("/quit")
+def quit_app(request: Request, config: Cfg) -> dict:
+    """Nur nach Start per Doppelklick. Auch ohne Anmeldung: Beenden sperrt die Daten, es legt nichts offen."""
+    if not config.desktop or request.app.state.quit is None:
+        raise HTTPException(404, "Nicht verfügbar.")
+    request.app.state.quit()
     return {"ok": True}
 
 

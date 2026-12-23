@@ -7,10 +7,11 @@ import sqlite3 as plain_sqlite
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 import samples
-from conftest import HEADERS, PASSWORD, make_account
+from conftest import HEADERS, PASSWORD, is_private, make_account
 from fastapi.testclient import TestClient
 from sqlcipher3 import dbapi2 as sqlite3
 
@@ -51,6 +52,13 @@ def assert_unreadable(folder, *extra):
 def names(vault):
     with vault.session() as conn:
         return {r[0] for r in conn.execute("SELECT name FROM accounts")}
+
+
+def restore_into(config, source, secret):
+    """Wie auf der Kommandozeile: eigener Zugang zu den Daten, ohne laufende Anwendung."""
+    vault = Vault(config)
+    result = restore(vault, source, secret)
+    return SimpleNamespace(vault=vault, recovery_key=result.recovery_key, previous=result.previous)
 
 
 def content(conn):
@@ -94,9 +102,9 @@ def test_database_and_backups_need_the_key(client, config, vault, tmp_path):
 
 def test_files_are_private(client, config, vault):
     client.post("/api/backups", json={})
-    assert all(f.stat().st_mode & 0o077 == 0 for f in files(config.data_dir))
-    restore(config, backup.create_backup(vault), PASSWORD)
-    assert all(f.stat().st_mode & 0o077 == 0 for f in files(config.data_dir))
+    assert all(is_private(f) for f in files(config.data_dir))
+    restore_into(config, backup.create_backup(vault), PASSWORD)
+    assert all(is_private(f) for f in files(config.data_dir))
 
 
 def test_locked_after_restart(client, config):
@@ -267,7 +275,7 @@ def test_old_database_is_encrypted_on_first_login(old):
     assert_unreadable(old.data_dir)
     assert {f.name for f in files(old.data_dir)} == {"finanzen.db", "finanzen.schluessel",
                                                      "finanzen-20261201-100000-000000-vor-import.sicherung"}
-    assert all(f.stat().st_mode & 0o077 == 0 for f in files(old.data_dir))
+    assert all(is_private(f) for f in files(old.data_dir))
 
 
 def test_unused_old_database_starts_with_setup(config):
@@ -439,17 +447,17 @@ def test_restore(client, config, vault, tmp_path):
     vault.set_password(PASSWORD, "neues-passwort")
 
     with pytest.raises(WrongSecret):
-        restore(config, tmp_path / "sicherung", "neues-passwort")  # es gilt das damalige Passwort
+        restore_into(config, tmp_path / "sicherung", "neues-passwort")  # es gilt das damalige Passwort
     assert names(vault) == {"Vorher", "Nachher"}
 
-    result = restore(config, saved, PASSWORD)
+    result = restore_into(config, saved, PASSWORD)
     assert result.recovery_key is None and names(result.vault) == {"Vorher"}
     # Die laufende Anwendung arbeitet mit demselben Datenschlüssel weiter, neu anmelden mit dem alten Passwort.
     assert names(vault) == {"Vorher"}
     assert client.post("/api/login", json={"password": "neues-passwort"}).status_code == 401
     assert client.post("/api/login", json={"password": PASSWORD}).status_code == 200
     # Zurück zum Stand vor der Wiederherstellung
-    assert names(restore(config, result.previous, "neues-passwort").vault) == {"Vorher", "Nachher"}
+    assert names(restore_into(config, result.previous, "neues-passwort").vault) == {"Vorher", "Nachher"}
     assert not [f for f in config.data_dir.iterdir() if f.name.startswith(".unvollstaendig")]
 
 
@@ -457,7 +465,7 @@ def test_restore_on_another_computer(vault, tmp_path):
     add_account(vault, "Umzug")
     recovery = vault.replace_recovery_key(PASSWORD)
     saved = backup.create_backup(vault)
-    result = restore(Config(data_dir=tmp_path / "neu"), saved, recovery)
+    result = restore_into(Config(data_dir=tmp_path / "neu"), saved, recovery)
     assert names(result.vault) == {"Umzug"} and result.previous is None
 
 
@@ -465,7 +473,7 @@ def test_restore_replaces_a_foreign_database_under_a_running_app(client, config,
     other = Vault(Config(data_dir=tmp_path / "andere"))
     other.create("anderes-passwort")
     add_account(other, "Fremd")
-    restore(config, backup.create_backup(other), "anderes-passwort")
+    restore_into(config, backup.create_backup(other), "anderes-passwort")
     assert client.get("/api/accounts").status_code == 401  # der gemerkte Schlüssel passt nicht mehr
     assert client.post("/api/login", json={"password": "anderes-passwort"}).status_code == 200
     assert [a["name"] for a in client.get("/api/accounts").json()] == ["Fremd"]
@@ -473,18 +481,18 @@ def test_restore_replaces_a_foreign_database_under_a_running_app(client, config,
 
 def test_restore_old_unencrypted_backup(old):
     saved = shutil.copy(old.backup_dir / "finanzen-20261201-100000-000000-vor-import.db", old.data_dir.parent / "alt.db")
-    result = restore(old, saved, PASSWORD)
+    result = restore_into(old, saved, PASSWORD)
     assert result.recovery_key and names(result.vault) == {"REWE-Konto Bäcker"}
     assert result.previous.suffix == ".sicherung"
     assert_unreadable(old.data_dir)  # auch der vorige, noch unverschlüsselte Stand
-    assert names(restore(old, result.previous, result.recovery_key).vault) == {"REWE-Konto Bäcker"}
+    assert names(restore_into(old, result.previous, result.recovery_key).vault) == {"REWE-Konto Bäcker"}
 
 
 def test_restore_after_losing_the_key_file(client, config, vault):
     add_account(vault, "Gerettet")
     saved = backup.create_backup(vault)
     config.key_path.unlink()
-    assert names(restore(config, saved, PASSWORD).vault) == {"Gerettet"}
+    assert names(restore_into(config, saved, PASSWORD).vault) == {"Gerettet"}
 
 
 def test_previous_state_includes_changes_after_a_crash(client, config, vault, tmp_path):
@@ -497,9 +505,9 @@ def test_previous_state_includes_changes_after_a_crash(client, config, vault, tm
     shutil.copytree(config.data_dir, crashed.data_dir)
     conn.close()
     assert crashed.db_path.with_name("finanzen.db-wal").stat().st_size > 0
-    result = restore(crashed, saved, PASSWORD)
+    result = restore_into(crashed, saved, PASSWORD)
     assert names(result.vault) == set()
-    assert names(restore(crashed, result.previous, PASSWORD).vault) == {"Nur in der WAL"}
+    assert names(restore_into(crashed, result.previous, PASSWORD).vault) == {"Nur in der WAL"}
 
 
 def test_restore_rejects_unusable_files(client, config, vault, tmp_path):
@@ -514,7 +522,7 @@ def test_restore_rejects_unusable_files(client, config, vault, tmp_path):
     before = {f: f.read_bytes() for f in (config.db_path, config.key_path)}
     for name in ("text", "halb", "kaputt", "zip"):
         with pytest.raises(VaultError):
-            restore(config, tmp_path / name, PASSWORD)
+            restore_into(config, tmp_path / name, PASSWORD)
     assert before == {f: f.read_bytes() for f in before} and names(vault) == {"Bleibt"}
 
 
@@ -523,7 +531,7 @@ def test_restore_checks_the_backup_first(client, config, vault, monkeypatch):
     saved = backup.create_backup(vault)
     monkeypatch.setattr(db, "is_intact", lambda *_: False)
     with pytest.raises(VaultError, match="beschädigt"):
-        restore(config, saved, PASSWORD)
+        restore_into(config, saved, PASSWORD)
     assert names(vault) == {"Bleibt"} and backup.list_backups(config.backup_dir, "finanzen") == [saved]
 
 

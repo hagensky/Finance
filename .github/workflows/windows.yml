@@ -23,6 +23,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync --frozen --python 3.13
+      - run: uv sync --frozen --python 3.13 --group packaging
       - name: Tests
         run: uv run --no-sync pytest -n auto
+      - name: Programm und Installationsprogramm bauen
+        shell: bash
+        run: |
+          uv run --no-sync pyinstaller packaging/finanzen.spec --noconfirm --log-level WARN
+          version=$(uv run --no-sync python -c "import finanzen; print(finanzen.__version__)")
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" -Qp -DVersion="$version" packaging/finanzen.iss
+          ls -l dist
+      - name: Installieren und durchspielen
+        run: uv run --no-project --with playwright --with pywinauto --with pillow python packaging/pruefen.py --setup dist/Finanzen-Setup.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Bilder
+          path: bilder
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Finanzen-Setup
+          path: dist/Finanzen-Setup.exe
+          retention-days: 30

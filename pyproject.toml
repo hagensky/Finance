@@ -27,6 +27,8 @@ dev = [
   "httpx>=0.27",
   "ruff>=0.8",
 ]
+# Nur für das Installationsprogramm, siehe packaging/
+packaging = ["pyinstaller>=6.22,<7"]
 
 [build-system]
 requires = ["hatchling"]
@@ -50,3 +52,4 @@ ignore = ["E501", "B008", "S608", "SIM108"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
 "src/finanzen/demo.py" = ["S311"]
+"packaging/pruefen.py" = ["S101"]

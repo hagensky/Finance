@@ -41,6 +41,8 @@ class Config:
     https: bool = False
     # Demo-Modus: erfundene Daten in eigener Datenbank, simulierte Bank, kein Login.
     demo: bool = False
+    # Per Doppelklick gestartet, ohne Konsole: Die Oberfläche braucht dann einen Knopf zum Beenden.
+    desktop: bool = False
 
     @property
     def db_path(self) -> Path:

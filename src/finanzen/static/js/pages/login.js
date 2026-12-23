@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { Check, Field, FormError, Notice } from "../components.js";
+import { Check, Field, FormError, Icon, Notice } from "../components.js";
 import { html, useForm, useState, useSubmit } from "../util.js";
 
 const MISMATCH = "Die beiden Passwörter stimmen nicht überein.";
@@ -14,30 +14,89 @@ function NewPassword({ field, label = "Passwort", autofocus }) {
     <${Field} label=${`${label} wiederholen`}><input type="password" required autocomplete="new-password" ...${field("repeat")} /><//>`;
 }
 
-/** Anmelden, erstes Passwort festlegen oder ein vergessenes ersetzen. `onDone` bekommt einen neuen Wiederherstellungsschlüssel, falls es einen gibt. */
-export function Login({ session, onDone }) {
-  const [forgotten, setForgotten] = useState(false);
-  if (session.setup_required) return html`<${Setup} onDone=${onDone} />`;
-  if (forgotten) return html`<${Forgotten} onDone=${onDone} onBack=${() => setForgotten(false)} />`;
-  return html`<${SignIn} encrypts=${session.encrypts_on_login} onDone=${onDone} onForgotten=${() => setForgotten(true)} />`;
+/** Anmelden, einrichten oder ein vergessenes Passwort ersetzen. `onDone` bekommt einen neuen Wiederherstellungsschlüssel, falls es einen gibt. */
+export function Login({ session, onDone, onQuit }) {
+  const [view, setView] = useState(null);
+  const back = () => setView(null);
+  if (view === "restore") return html`<${RestoreAtSetup} onDone=${onDone} onBack=${back} />`;
+  if (session.damaged) return html`<${Damaged} backups=${session.backups} onDone=${onDone} onQuit=${onQuit} />`;
+  if (session.setup_required) return html`<${Setup} onDone=${onDone} onRestore=${() => setView("restore")} onQuit=${onQuit} />`;
+  if (view === "forgotten") return html`<${Forgotten} onDone=${onDone} onBack=${back} />`;
+  return html`<${SignIn} encrypts=${session.encrypts_on_login} onDone=${onDone} onForgotten=${() => setView("forgotten")} onQuit=${onQuit} />`;
 }
 
-function Setup({ onDone }) {
+const QuitButton = ({ onQuit }) => onQuit && html`<button type="button" class="quiet" onClick=${onQuit}><${Icon} name="power" />Beenden</button>`;
+
+function Setup({ onDone, onRestore, onQuit }) {
   const { values, field } = useForm({ password: "", repeat: "" });
   const { busy, error, submit } = useSubmit(async () => {
     if (values.password !== values.repeat) throw new Error(MISMATCH);
     onDone((await api("/setup", { body: { password: values.password } })).recovery_key);
   });
   return html`<${Frame} onSubmit=${submit}>
-    <p>Lege zuerst ein Passwort fest. Damit werden deine Daten verschlüsselt. Mit deinem Online-Banking hat es nichts zu tun.</p>
+    <h1>Willkommen</h1>
+    <p>Lege zuerst ein Passwort fest. Damit werden deine Daten verschlüsselt, und du brauchst es bei jedem Start. Nimm nicht das Passwort deines Online-Bankings.</p>
     <input type="text" name="username" autocomplete="username" value="finanzen" hidden />
     <${NewPassword} field=${field} autofocus />
     <${FormError} error=${error} />
     <button class="primary" disabled=${busy}>${busy ? "Einen Moment …" : "Passwort festlegen"}</button>
+    <div class="row login-links"><button type="button" class="quiet" onClick=${onRestore}>Ich habe schon eine Sicherung</button><${QuitButton} onQuit=${onQuit} /></div>
   <//>`;
 }
 
-function SignIn({ encrypts, onDone, onForgotten }) {
+function RestoreAtSetup({ onDone, onBack }) {
+  const { field, setFile, busy, error, submit } = useRestore("/setup/restore", onDone);
+  return html`<${Frame} onSubmit=${submit}>
+    <h1>Sicherung einspielen</h1>
+    <p>Wähle eine Datei mit der Endung „.sicherung“, zum Beispiel vom bisherigen Rechner. Du findest sie dort in Finanzen unter „Einstellungen“ bei „Sicherungen“.</p>
+    <${RestoreFields} field=${field} setFile=${setFile} />
+    <${FormError} error=${error} />
+    <button class="primary" disabled=${busy}>${busy ? "Einen Moment …" : "Einspielen"}</button>
+    <button type="button" class="quiet" onClick=${onBack}>Zurück</button>
+  <//>`;
+}
+
+function Damaged({ backups, onDone, onQuit }) {
+  const [name, setName] = useState(backups[0] || "");
+  const { field, setFile, busy, error, submit } = useRestore("/setup/restore", onDone, name);
+  return html`<${Frame} onSubmit=${submit}>
+    <${Notice} kind="error">Deine Datenbank lässt sich nicht öffnen. Die Schlüsseldatei fehlt, ist beschädigt oder passt nicht dazu.<//>
+    <p>Mit einer Sicherung geht es weiter. Der jetzige Stand bleibt zusätzlich erhalten.</p>
+    ${backups.length > 0 && html`<${Field} label="Sicherung"><select value=${name} onChange=${(e) => setName(e.target.value)}>
+      ${backups.map((b) => html`<option key=${b} value=${b}>${backupLabel(b)}</option>`)}<option value="">Andere Datei …</option></select><//>`}
+    <${RestoreFields} field=${field} setFile=${setFile} name=${name} />
+    <${FormError} error=${error} />
+    <button class="primary" disabled=${busy}>${busy ? "Einen Moment …" : "Einspielen"}</button><${QuitButton} onQuit=${onQuit} />
+  <//>`;
+}
+
+const REASONS = { manuell: "von Hand", "vor-import": "vor einem Import", "vor-abruf": "vor einem Bankabruf", "vor-ruecknahme": "vor einer Rücknahme", "vor-wiederherstellung": "vor dem Einspielen" };
+
+/** „finanzen-20261223-121541-948138-vor-import.sicherung“ → „23.12.2026, 12:15 Uhr, vor einem Import“ */
+export function backupLabel(name) {
+  const parts = name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d-\d+-([a-z-]+)\./);
+  return parts ? `${parts[3]}.${parts[2]}.${parts[1]}, ${parts[4]}:${parts[5]} Uhr, ${REASONS[parts[6]] || parts[6]}` : name;
+}
+
+/** Sicherung hochladen (`file`) oder aus der Liste nehmen (`name`). */
+export function useRestore(path, onDone, name = "") {
+  const { values, field } = useForm({ secret: "" });
+  const [file, setFile] = useState(null);
+  const state = useSubmit(async () => {
+    if (!name && !file) throw new Error("Bitte zuerst eine Datei auswählen.");
+    const form = new FormData();
+    form.append("secret", values.secret);
+    if (name) form.append("name", name); else form.append("file", file);
+    onDone((await api(path, { form })).recovery_key);
+  });
+  return { ...state, field, setFile };
+}
+
+export const RestoreFields = ({ field, setFile, name }) => html`
+  ${!name && html`<${Field} label="Sicherungsdatei"><input type="file" required accept=".sicherung,.db" onChange=${(e) => setFile(e.target.files[0])} /><//>`}
+  <${Field} label="Passwort dieser Sicherung" hint="Es gilt das Passwort von damals. Der Wiederherstellungsschlüssel geht auch."><input type="password" autofocus=${Boolean(name)} required autocomplete="current-password" ...${field("secret")} /><//>`;
+
+function SignIn({ encrypts, onDone, onForgotten, onQuit }) {
   const { values, field } = useForm({ password: "" });
   const { busy, error, submit } = useSubmit(async () => onDone((await api("/login", { body: values })).recovery_key));
   return html`<${Frame} onSubmit=${submit}>
@@ -47,7 +106,7 @@ function SignIn({ encrypts, onDone, onForgotten }) {
     <${FormError} error=${error} />
     <button class="primary" disabled=${busy}>${busy ? (encrypts ? "Daten werden verschlüsselt …" : "Einen Moment …") : "Anmelden"}</button>
     ${encrypts ? html`<p class="hint">Passwort vergessen? Im Programmordner lässt es sich jetzt noch mit „uv run finanzen passwort“ neu setzen.</p>`
-      : html`<button type="button" class="quiet" onClick=${onForgotten}>Passwort vergessen?</button>`}
+      : html`<div class="row login-links"><button type="button" class="quiet" onClick=${onForgotten}>Passwort vergessen?</button><${QuitButton} onQuit=${onQuit} /></div>`}
   <//>`;
 }
 

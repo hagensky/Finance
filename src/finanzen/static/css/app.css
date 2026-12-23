@@ -295,6 +295,7 @@ dialog footer .left { margin-right: auto; }
 .login .card { width: min(400px, 100%); padding: 28px; display: grid; gap: 16px; }
 .login .card.wide { width: min(560px, 100%); }
 .login .quiet { justify-self: center; }
+.login-links { justify-content: center; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .recovery-key { font-size: 18px; line-height: 1.8; text-align: center; letter-spacing: 0.02em; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; user-select: all; }
 .dropzone { border: 1.5px dashed var(--border-strong); border-radius: 11px; padding: 34px 20px; text-align: center; display: grid; gap: 8px; justify-items: center; background: var(--surface); }

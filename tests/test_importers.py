@@ -106,7 +106,7 @@ def test_xml_with_external_entity_reads_no_files(tmp_path):
     secret = tmp_path / "geheim.txt"
     secret.write_text("GEHEIM")
     xml = samples.CAMT.replace('<?xml version="1.0" encoding="UTF-8"?>',
-                               f'<!DOCTYPE Document [<!ENTITY x SYSTEM "file://{secret}">]>').replace("Beitrag", "&x;")
+                               f'<!DOCTYPE Document [<!ENTITY x SYSTEM "{secret.as_uri()}">]>').replace("Beitrag", "&x;")
     assert all("GEHEIM" not in t.purpose for t in parse_file(xml.encode()).transactions)
 
 

@@ -11,7 +11,7 @@ import hmac
 import logging
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 
 from sqlcipher3 import dbapi2 as sqlite3
 
@@ -32,13 +32,51 @@ class VaultError(Exception):
     """Die Datenbank lässt sich nicht öffnen. Der Text ist für die Oberfläche gedacht."""
 
 
+class _Gate:
+    """Beliebig viele dürfen gleichzeitig zugreifen, aber niemand, während die Datenbank ausgetauscht wird."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._users = 0
+        self._closed = False
+
+    @contextmanager
+    def shared(self) -> Iterator[None]:
+        with self._changed:
+            self._changed.wait_for(lambda: not self._closed)
+            self._users += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._users -= 1
+                self._changed.notify_all()
+
+    @contextmanager
+    def exclusive(self, timeout: float) -> Iterator[None]:
+        with self._changed:
+            # Erst schließen, wenn niemand mehr zugreift. So kann auch ein verschachtelter Zugriff nicht hängen bleiben.
+            if not self._changed.wait_for(lambda: not self._closed and self._users == 0, timeout):
+                raise VaultError("Die Datenbank ist gerade in Benutzung. Bitte gleich noch einmal versuchen.")
+            self._closed = True
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._closed = False
+                self._changed.notify_all()
+
+
 class Vault:
     def __init__(self, config: Config) -> None:
+        self.config = config
         self.path = config.db_path
         self.key_path = config.key_path
         self.backup_dir = config.backup_dir
         self._lock = threading.RLock()  # Entsperren, Umwandeln und Passwortwechsel nie gleichzeitig
         self._opened: tuple[str, str] | None = None  # (Kennung, Datenschlüssel)
+        self._gate = _Gate()
+        self._mismatch = False  # Passwort richtig, Datenbank trotzdem nicht zu öffnen
 
     # --- Zustand ---------------------------------------------------------------------------------
 
@@ -58,6 +96,17 @@ class Vault:
             return not self.exists or (self.is_plain and not self._old_password_hash())
 
     @property
+    def is_damaged(self) -> bool:
+        """Niemand kommt mehr an die Daten, auch nicht mit dem richtigen Passwort. Dann hilft nur eine Sicherung."""
+        if self.needs_setup or self.is_plain:
+            return False
+        try:
+            KeyFile.load(self.key_path)
+        except KeyFileError:
+            return True
+        return self._mismatch
+
+    @property
     def key(self) -> str:
         """Datenschlüssel, oder Locked."""
         opened = self._opened
@@ -74,8 +123,19 @@ class Vault:
 
     @contextmanager
     def session(self) -> Iterator[sqlite3.Connection]:
-        with db.session(self.path, self.key) as conn:
+        with self.access(), db.session(self.path, self.key) as conn:
             yield conn
+
+    def access(self) -> AbstractContextManager[None]:
+        """Solange dieser Block läuft, wird die Datenbank nicht ausgetauscht. In `session()` schon enthalten."""
+        return self._gate.shared()
+
+    @contextmanager
+    def replacing(self) -> Iterator[None]:
+        """Alleiniger Zugriff, um die Dateien auszutauschen. Danach ist die Datenbank gesperrt."""
+        with self._lock, self._gate.exclusive(timeout=10):
+            self._opened, self._mismatch = None, False
+            yield
 
     # --- Anlegen und entsperren ------------------------------------------------------------------
 
@@ -143,9 +203,10 @@ class Vault:
         except sqlite3.DatabaseError as exc:
             if "not a database" not in str(exc):
                 raise
+            self._mismatch = True
             raise VaultError("Schlüsseldatei und Datenbank passen nicht zusammen, oder die Datenbank ist beschädigt. "
                              "Spiele eine Sicherung ein, siehe README, „Wiederherstellen“.") from exc
-        self._opened = (keyfile.id, key)
+        self._opened, self._mismatch = (keyfile.id, key), False
         backup.encrypt_old_backups(self)
 
     # --- Passwort und Wiederherstellungsschlüssel --------------------------------------------------

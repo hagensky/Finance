@@ -25,6 +25,7 @@ const ICONS = {
   warning: "M10 3l8 14H2zM10 8v4M10 14.5h.01",
   info: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 9v5M10 6.5h.01",
   phone: "M6 2h8v16H6zM9.5 15.5h1",
+  power: "M10 3v7M6 5.5a6.5 6.5 0 1 0 8 0",
   logout: "M8 3H4v14h4M12 6l4 4-4 4M16 10H8",
 };
 export const Icon = ({ name }) => html`<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d=${ICONS[name]} /></svg>`;

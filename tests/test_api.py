@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 import samples
+from conftest import is_private
 from fastapi.testclient import TestClient
 
 from finanzen import __main__ as cli
@@ -32,7 +33,7 @@ def test_everything_needs_login(anonymous):
 
 
 def test_all_api_routes_are_protected(anonymous):
-    public = {"/api/session", "/api/setup", "/api/login", "/api/recover"}
+    public = {"/api/session", "/api/setup", "/api/login", "/api/recover", "/api/setup/restore", "/api/quit"}
     paths = {r.path for r in anonymous.app.routes if getattr(r, "path", "").startswith("/api/")}
     paths |= {r.path for router in anonymous.app.routes for r in getattr(getattr(router, "original_router", None), "routes", [])}
     assert len(paths) > 20
@@ -80,8 +81,8 @@ def test_demo_refuses_public_address(tmp_path):
 
 
 def test_database_file_is_private(client, config):
-    assert config.db_path.stat().st_mode & 0o077 == 0
-    assert config.data_dir.stat().st_mode & 0o077 == 0
+    assert is_private(config.db_path)
+    assert is_private(config.data_dir)
 
 
 # --- Import ---------------------------------------------------------------------------------------
@@ -345,9 +346,15 @@ def test_demo_mode_works_without_login(tmp_path):
 
 def test_demo_never_touches_the_data_directory(tmp_path, monkeypatch):
     used = []
-    monkeypatch.setattr("sys.argv", ["finanzen", "--demo", "--kein-browser"])
+    monkeypatch.setattr("sys.argv", ["finanzen", "--demo", "--kein-browser", "--port", "0"])
     monkeypatch.setenv("FINANZEN_DATA_DIR", str(tmp_path / "echt"))
-    monkeypatch.setattr("uvicorn.run", lambda app, **_: used.append((app.state.config.db_path, app.state.config.db_path.exists())))
+
+    def run(server, sockets):
+        config = server.config.app.state.config
+        used.append((config.db_path, config.db_path.exists()))
+        sockets[0].close()
+
+    monkeypatch.setattr("finanzen.server.Server.run", run)
     cli.main()
     cli.main()
     assert not (tmp_path / "echt").exists()

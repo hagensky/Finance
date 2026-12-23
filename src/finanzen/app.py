@@ -41,12 +41,15 @@ def create_app(config: Config) -> FastAPI:
     app.state.config = config
     app.state.throttle = auth.LoginThrottle()
     app.state.vault = vault
+    app.state.instance_id = app.state.quit = app.state.idle = None  # setzt desktop.py beim Start per Doppelklick
     app.state.sync = SyncManager(vault)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
         path = request.url.path
         if path.startswith("/api/"):
+            if app.state.idle:
+                app.state.idle.touch()
             # Fremde Webseiten können diesen Header nicht setzen (CSRF-Schutz zusätzlich zu SameSite=Strict).
             if request.method not in ("GET", "HEAD") and request.headers.get(CSRF_HEADER) != "1":
                 return JSONResponse({"detail": "Anfrage abgelehnt."}, 403)
