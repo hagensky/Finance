@@ -189,7 +189,11 @@ class Check:
         dialog.locator("footer").get_by_role("button", name="Schließen").click()
         self.done("Abruf mit der simulierten Bank")
         page.get_by_role("button", name="Von vorn beginnen").click()
-        page.get_by_role("dialog").get_by_role("button", name="Von vorn beginnen").click()
+        # Danach lädt die Seite neu. Auf einem ausgelasteten Rechner kann das dauern, ein Fehler soll trotzdem gleich auffallen.
+        with page.expect_event("load", timeout=60_000):
+            with page.expect_response("**/api/demo", timeout=60_000) as answer:
+                page.get_by_role("dialog").get_by_role("button", name="Von vorn beginnen").click()
+            assert answer.value.ok, f"Demo ließ sich nicht neu anlegen ({answer.value.status})"
         page.get_by_role("link", name="Datei-Import").click()
         expect(page.get_by_role("cell", name="Demodaten").first).to_be_visible()
         expect(page.get_by_role("cell", name="DKB-Umsatzliste.csv")).to_have_count(0)

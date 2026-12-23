@@ -53,14 +53,16 @@ function Page({ component: Component, params }) {
 }
 
 /** Die Demo innerhalb der Anwendung neu anlegen. Zuständig ist die eigentliche Anwendung, eine Ebene höher. */
-async function startOver() {
+async function startOver(setRenewing) {
   if (!(await confirmAction({ title: "Demo von vorn beginnen?", text: "Alles, was du in der Demo geändert hast, wird verworfen. Deine eigenen Daten sind davon nicht betroffen.", confirm: "Von vorn beginnen" }))) return;
-  try { await api("/demo", { body: { fresh: true }, base: "../api" }); location.hash = ""; location.reload(); } catch (e) { toast(e.message, { kind: "error" }); }
+  setRenewing(true); // Die alte Demo nicht mehr bedienen lassen: Was dort noch passiert, ginge beim Neuladen verloren.
+  try { await api("/demo", { body: { fresh: true }, base: "../api" }); location.hash = ""; location.reload(); } catch (e) { setRenewing(false); toast(e.message, { kind: "error" }); }
 }
 
 function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const [route, setRoute] = useState(readRoute);
   const [shared, setShared] = useState(null);
+  const [renewing, setRenewing] = useState(false);
   const reload = useCallback(async () => {
     const [accounts, categories, tags, taxTypes] = await Promise.all(["/accounts", "/categories", "/tags", "/tax/types"].map((path) => api(path)));
     setShared({ accounts, categories, tags, taxTypes });
@@ -79,7 +81,7 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   }, [current[0]]);
 
   return html`<${Store.Provider} value=${{ accounts: [], categories: [], tags: [], taxTypes: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey }}>
-    <div class="shell">
+    ${renewing ? html`<div class="login"><div class="card"><${Spinner} text="Demo wird neu angelegt …" /></div></div>` : html`<div class="shell">
       <nav class="sidebar" aria-label="Hauptmenü">
         <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
         ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${marked} />`)}
@@ -91,10 +93,10 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
       </nav>
       <div>
         ${session.demo && html`<div class="demo-bar"><span><strong>Demo:</strong> Alles hier ist erfunden${session.embedded ? " und getrennt von deinen Daten" : ""}. Änderungen werden beim Beenden verworfen.</span>
-          ${session.embedded && html`<span class="row"><button class="link" onClick=${startOver}>Von vorn beginnen</button><a class="button small" href="../">Demo verlassen</a></span>`}</div>`}
+          ${session.embedded && html`<span class="row"><button class="link" onClick=${() => startOver(setRenewing)}>Von vorn beginnen</button><a class="button small" href="../">Demo verlassen</a></span>`}</div>`}
         <main>${shared ? html`<${Page} key=${`${current[0]}${marked === "konten" ? route.params.id || "" : ""}`} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
       </div>
-    </div>
+    </div>`}
     <${Overlays} />
   <//>`;
 }
