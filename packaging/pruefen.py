@@ -110,11 +110,13 @@ class Check:
         print(f"    {what}: {' | '.join(texts)}", flush=True)
         return " ".join(texts)
 
-    def browser_opened(self) -> bool:
+    def window_titles(self) -> list[str]:
         from pywinauto import Desktop
 
-        titles = [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True)]
-        return any("Finanzen" in t and "Edge" in t for t in titles)
+        return [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True) if w.window_text()]
+
+    def browser_opened(self) -> bool:
+        return any("Finanzen" in t and any(b in t for b in ("Edge", "Chrome", "Firefox")) for t in self.window_titles())
 
     def dialogs(self, answers: tuple[str, ...], finished) -> str:
         """Meldungen wegklicken, bis `finished` zutrifft und keine mehr kommt. Liefert ihre Texte."""
@@ -235,7 +237,10 @@ class Check:
         if self.setup:
             self.install_by_hand()
             url = wait_for(self.url, 60, "Programm startet nach der Installation nicht")
-            wait_for(self.browser_opened, 40, "Browser öffnet sich nicht")
+            try:
+                wait_for(self.browser_opened, 40, "Browser öffnet sich nicht")
+            finally:
+                print(f"    Fenster: {self.window_titles()}", flush=True)
             self.picture("browser-nach-installation")
             self.done("Browser hat sich von selbst geöffnet")
             assert len(self.shortcuts()) == 3, self.shortcuts()
@@ -274,6 +279,7 @@ class Check:
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--programm", type=Path)
     parser.add_argument("--setup", type=Path)
