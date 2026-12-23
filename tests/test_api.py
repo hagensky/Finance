@@ -80,6 +80,22 @@ def test_demo_refuses_public_address(tmp_path):
         create_app(Config(data_dir=tmp_path, demo=True, host="0.0.0.0"))
 
 
+def test_reports_see_one_state_while_others_save(client, vault, monkeypatch):
+    client.post("/api/accounts", json={"name": "Erstes"})
+    load = ledger.load_ledgers
+
+    def load_then_save(conn, *args):
+        result = load(conn, *args)
+        with vault.session() as other:
+            other.execute("INSERT INTO accounts(name, type, created_at) VALUES ('Zweites', 'giro', '')")
+        return result
+
+    monkeypatch.setattr(ledger, "load_ledgers", load_then_save)
+    assert [a["name"] for a in client.get("/api/accounts").json()] == ["Erstes"]
+    monkeypatch.undo()
+    assert [a["name"] for a in client.get("/api/accounts").json()] == ["Erstes", "Zweites"]
+
+
 def test_database_file_is_private(client, config):
     assert is_private(config.db_path)
     assert is_private(config.data_dir)

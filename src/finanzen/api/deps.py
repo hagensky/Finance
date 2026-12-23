@@ -18,6 +18,10 @@ def get_config(request: Request) -> Config:
 
 def get_db(request: Request) -> Iterator[sqlite3.Connection]:
     with request.app.state.vault.session() as conn:
+        if request.method == "GET":
+            # Auswertungen lesen in mehreren Schritten. Alle sollen denselben Stand sehen, auch wenn gerade jemand speichert.
+            conn.execute("BEGIN")
+            conn.execute("PRAGMA query_only = ON")
         yield conn
 
 

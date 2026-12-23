@@ -106,7 +106,7 @@ class Check:
         self.done("von Hand installiert")
 
     def show(self, what: str, window) -> str:
-        texts = [t.strip() for t in window.wrapper_object().children_texts() if t.strip()]
+        texts = [c.window_text().strip() for c in window.descendants() if c.is_visible() and c.window_text().strip()]
         print(f"    {what}: {' | '.join(texts)}", flush=True)
         return " ".join(texts)
 
@@ -128,7 +128,7 @@ class Check:
                 for button in window.children(class_name="Button"):
                     if button.window_text().strip("&") in answers and "Finanzen" in window.window_text():
                         self.picture("meldung")
-                        texts.append(" ".join(window.children_texts()))
+                        texts.append(" ".join(c.window_text() for c in window.children()))
                         print(f"    Meldung: {window.window_text()} | {texts[-1]}", flush=True)
                         button.click()
                         quiet_since = time.monotonic()
