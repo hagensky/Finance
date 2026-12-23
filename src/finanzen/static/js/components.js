@@ -1,0 +1,270 @@
+// Wiederverwendbare Bausteine der Oberfläche.
+import {
+  PERIODS, centsToInput, createContext, html, parseEuro, periodRange, today, useContext, useEffect, useLayoutEffect, useRef, useState,
+} from "./util.js";
+
+/** Konten und Kategorien, die fast jede Seite braucht: {accounts, categories, reload, session} */
+export const Store = createContext({});
+export const useStore = () => useContext(Store);
+
+const ICONS = {
+  home: "M3 9.5 10 3l7 6.5M5 8v9h10V8",
+  list: "M4 5h12M4 10h12M4 15h8",
+  chart: "M4 17V9M10 17V3M16 17v-6",
+  trend: "M3 14l5-5 3 3 6-7M13 5h4v4",
+  repeat: "M4 8a6 6 0 0 1 11-2M16 3v3h-3M16 12a6 6 0 0 1-11 2M4 17v-3h3",
+  gauge: "M3 14a7 7 0 1 1 14 0M10 14l3-5",
+  wallet: "M3 6h12a2 2 0 0 1 2 2v7H5a2 2 0 0 1-2-2zM3 6l9-3v3M13 11h1",
+  upload: "M10 13V3M6 7l4-4 4 4M3 13v4h14v-4",
+  bank: "M3 8l7-5 7 5zM5 8v7M10 8v7M15 8v7M3 17h14",
+  tag: "M3 3h7l7 7-7 7-7-7zM6.5 6.5h.01",
+  settings: "M4 6h7M15 6h1M4 14h1M9 14h7M13 4v4M7 12v4",
+  plus: "M10 4v12M4 10h12",
+  close: "M5 5l10 10M15 5L5 15",
+  check: "M4 10l4 4 8-9",
+  warning: "M10 3l8 14H2zM10 8v4M10 14.5h.01",
+  info: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 9v5M10 6.5h.01",
+  phone: "M6 2h8v16H6zM9.5 15.5h1",
+  logout: "M8 3H4v14h4M12 6l4 4-4 4M16 10H8",
+};
+export const Icon = ({ name }) => html`<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d=${ICONS[name]} /></svg>`;
+
+export const Spinner = ({ text = "Wird geladen …" }) => html`<p class="empty" role="status">${text}</p>`;
+
+/** Hinweis mit Symbol und Text, nie nur über Farbe. kind: info | warning | error | success */
+export const Notice = ({ kind = "info", children, action }) => html`<div class=${`notice ${kind}`} role=${kind === "error" ? "alert" : null}>
+  <${Icon} name=${{ info: "info", success: "check" }[kind] || "warning"} /><div class="notice-text">${children}</div>${action}
+</div>`;
+
+export const FormError = ({ error }) => error && html`<${Notice} kind="error">${error}<//>`;
+
+export const Field = ({ label, hint, children, class: extra = "" }) => html`<label class=${`field ${extra}`}>
+  <span class="field-label">${label}</span>${children}${hint && html`<span class="hint">${hint}</span>`}
+</label>`;
+
+export const Check = ({ label, hint, ...props }) => html`<label class="check"><input type="checkbox" ...${props} />
+  <span>${label}${hint && html`<span class="hint">${hint}</span>`}</span></label>`;
+
+/** Betragsfeld. onChange bekommt Cent oder null, solange die Eingabe kein Betrag ist. */
+export function MoneyInput({ value, onChange, ...props }) {
+  const [text, setText] = useState(centsToInput(value));
+  const last = useRef(value);
+  useEffect(() => {
+    if (value !== last.current) { last.current = value; setText(centsToInput(value)); }
+  }, [value]);
+  const input = (e) => {
+    setText(e.target.value);
+    last.current = parseEuro(e.target.value);
+    onChange(last.current);
+  };
+  const invalid = text.trim() !== "" && parseEuro(text) == null;
+  return html`<span class="money"><input inputmode="decimal" autocomplete="off" placeholder="0,00" ...${props} value=${text}
+    aria-invalid=${invalid} onInput=${input} onBlur=${() => last.current != null && setText(centsToInput(last.current))} /><span>€</span></span>`;
+}
+
+/** Betrag mit Umschalter Ausgabe/Einnahme statt Vorzeichen. */
+export function SignedMoneyInput({ value, onChange, ...props }) {
+  const [negative, setNegative] = useState(value == null || value <= 0);
+  const [amount, setAmount] = useState(value == null ? null : Math.abs(value));
+  const change = (isNegative, cents) => {
+    setNegative(isNegative);
+    setAmount(cents);
+    onChange(cents == null ? null : isNegative ? -Math.abs(cents) : Math.abs(cents));
+  };
+  return html`<span class="signed-money">
+    <${Segmented} label="Art" value=${negative ? "out" : "in"} onChange=${(v) => change(v === "out", amount)} options=${[["out", "Ausgabe"], ["in", "Einnahme"]]} />
+    <${MoneyInput} value=${amount} onChange=${(cents) => change(negative, cents)} ...${props} />
+  </span>`;
+}
+
+export const Segmented = ({ options, value, onChange, label }) => html`<span class="segmented" role="group" aria-label=${label}>
+  ${options.map(([id, text]) => html`<button type="button" key=${id} aria-pressed=${value === id} onClick=${() => onChange(id)}>${text}</button>`)}
+</span>`;
+
+/** Dialogfenster. Das native <dialog> hält den Fokus und schließt mit Escape. */
+export function Modal({ title, onClose, children, footer, wide, side, onSubmit }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector("[autofocus]")?.focus();
+    return () => dialog.close();
+  }, []);
+  const body = html`<header><h2>${title}</h2><button type="button" class="quiet icon-only" aria-label="Schließen" onClick=${onClose}><${Icon} name="close" /></button></header>
+    <div class="modal-body">${children}</div>
+    ${footer && html`<footer>${footer}</footer>`}`;
+  return html`<dialog ref=${ref} class=${`${wide ? "wide" : ""} ${side ? "side" : ""}`} aria-label=${title} onCancel=${(e) => { e.preventDefault(); onClose(); }}>
+    ${onSubmit ? html`<form onSubmit=${onSubmit}>${body}</form>` : html`<div class="modal-content">${body}</div>`}
+  </dialog>`;
+}
+
+// --- Rückfragen, Meldungen und Kategorieauswahl gibt es einmal pro Anwendung ------------------------
+
+let showConfirm, showToast, showPicker;
+
+/** Rückfrage vor nicht umkehrbaren Aktionen. Liefert true oder false. */
+export const confirmAction = (options) => new Promise((resolve) => showConfirm({ ...options, resolve }));
+/** Kurze Meldung unten rechts, auf Wunsch mit Aktion: {label, run} */
+export const toast = (text, { kind = "success", action } = {}) => showToast({ text, kind, action });
+/** Kategorie wählen. Liefert die ID, null (keine Kategorie) oder undefined (abgebrochen). */
+export const pickCategory = (anchor, current, kind) =>
+  new Promise((resolve) => showPicker({ rect: anchor.getBoundingClientRect(), current, kind, resolve, anchor }));
+
+export function Overlays() {
+  const [confirm, setConfirm] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const [picker, setPicker] = useState(null);
+  showConfirm = setConfirm;
+  showPicker = (next) => setPicker((old) => { old?.resolve(undefined); return next; });
+  showToast = (item) => {
+    const id = Math.random();
+    setToasts((all) => [...all.slice(-2), { ...item, id }]);
+    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), item.action ? 12000 : 5000);
+  };
+  const answer = (value) => { confirm.resolve(value); setConfirm(null); };
+  const dismiss = (id) => setToasts((all) => all.filter((t) => t.id !== id));
+  return html`
+    ${confirm && html`<${Modal} title=${confirm.title} onClose=${() => answer(false)} footer=${html`
+        <button onClick=${() => answer(false)}>Abbrechen</button>
+        <button class=${confirm.danger === false ? "primary" : "danger"} autofocus onClick=${() => answer(true)}>${confirm.confirm}</button>`}>
+      <p>${confirm.text}</p><//>`}
+    ${picker && html`<${CategoryPicker} key=${picker.rect.top} ...${picker} onDone=${(id) => { picker.resolve(id); setPicker(null); picker.anchor.focus?.(); }} />`}
+    <div class="toasts" aria-live="polite">${toasts.map((t) => html`<div class=${`toast ${t.kind}`} key=${t.id}>
+      <${Icon} name=${t.kind === "error" ? "warning" : "check"} /><span>${t.text}</span>
+      ${t.action && html`<button class="link" onClick=${() => { dismiss(t.id); t.action.run(); }}>${t.action.label}</button>`}
+      <button class="quiet icon-only" aria-label="Meldung schließen" onClick=${() => dismiss(t.id)}><${Icon} name="close" /></button>
+    </div>`)}</div>`;
+}
+
+const fold = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+function CategoryPicker({ rect, current, kind, onDone }) {
+  const { categories } = useStore();
+  const [text, setText] = useState("");
+  const [index, setIndex] = useState(0);
+  const box = useRef(null);
+  const words = fold(text).split(/\s+/).filter(Boolean);
+  const order = kind === "income" ? ["income", "transfer", "expense"] : ["expense", "transfer", "income"];
+  const parents = new Set(categories.map((c) => c.parent_id));
+  const items = [
+    ...order.flatMap((k) => categoryGroups(categories, k).flatMap((g) => [g.top, ...g.children]))
+      // Sammelkategorie „Einnahmen“ nur über ihre Unterkategorien anbieten.
+      .filter((c) => c.kind !== "income" || c.parent_id || !parents.has(c.id))
+      .filter((c) => words.every((w) => fold(`${c.parent_name || ""} ${c.name}`).includes(w))),
+    ...(current && !text ? [{ id: null, name: "Keine Kategorie" }] : []),
+  ];
+  useEffect(() => { box.current.querySelector("input").focus(); }, []);
+  useEffect(() => {
+    const outside = (e) => !box.current?.contains(e.target) && onDone(undefined);
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, []);
+  useEffect(() => { box.current.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [index, text]);
+  const keys = (e) => {
+    if (e.key === "Escape") onDone(undefined);
+    else if (e.key === "Enter") { e.preventDefault(); if (items[index]) onDone(items[index].id); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setIndex((i) => Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
+    }
+  };
+  const height = 340;
+  const below = rect.bottom + height < innerHeight;
+  const style = `left:${Math.min(rect.left, innerWidth - 300)}px;${below ? `top:${rect.bottom + 4}px` : `bottom:${Math.max(8, innerHeight - rect.top + 4)}px`};max-height:${height}px`;
+  return html`<div class="picker" ref=${box} style=${style} onKeyDown=${keys}>
+    <input type="search" placeholder="Kategorie suchen" aria-label="Kategorie suchen" value=${text} onInput=${(e) => { setText(e.target.value); setIndex(0); }} />
+    <div role="listbox" class="picker-list">
+      ${items.map((c, i) => html`<div key=${c.id} role="option" aria-selected=${i === index} class=${`${c.parent_id && !text ? "sub" : ""} ${c.id === current ? "current" : ""}`}
+          onPointerMove=${() => i !== index && setIndex(i)} onClick=${() => onDone(c.id)}>
+        ${c.name}${text && c.parent_name && html`<span class="muted"> · ${c.parent_name}</span>`}</div>`)}
+      ${!items.length && html`<p class="empty">Keine passende Kategorie.</p>`}
+    </div>
+  </div>`;
+}
+
+/** Hauptkategorien einer Art mit ihren Unterkategorien. */
+export const categoryGroups = (categories, kind) =>
+  categories.filter((c) => !c.parent_id && (!kind || c.kind === kind))
+    .map((top) => ({ top, children: categories.filter((c) => c.parent_id === top.id) }));
+
+const KIND_NAMES = { expense: "Ausgaben", income: "Einnahmen", transfer: "Umbuchungen" };
+
+/** Kategorieauswahl für Formulare und Filter. value/onChange als Text ("" = leer). */
+export function CategorySelect({ value, onChange, kinds = ["expense", "income", "transfer"], empty = "Keine Kategorie", extra, ...props }) {
+  const { categories } = useStore();
+  return html`<select ...${props} value=${value ?? ""} onChange=${(e) => onChange(e.target.value)}>
+    ${empty && html`<option value="">${empty}</option>`}${extra}
+    ${kinds.map((kind) => html`<optgroup key=${kind} label=${KIND_NAMES[kind]}>
+      ${categoryGroups(categories, kind).flatMap(({ top, children }) => [
+        html`<option key=${top.id} value=${top.id}>${top.name}</option>`,
+        ...children.map((c) => html`<option key=${c.id} value=${c.id}>${"\u2003"}${c.name}</option>`),
+      ])}</optgroup>`)}
+  </select>`;
+}
+
+export function AccountSelect({ value, onChange, empty, filter = () => true, ...props }) {
+  const { accounts } = useStore();
+  return html`<select ...${props} value=${value ?? ""} onChange=${(e) => onChange(e.target.value)}>
+    ${empty != null && html`<option value="">${empty}</option>`}
+    ${accounts.filter((a) => !a.archived && filter(a)).map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}
+  </select>`;
+}
+
+/** Mehrfachauswahl von Konten. value: "1,3" oder "" für alle. */
+export function AccountFilter({ value, onChange }) {
+  const { accounts } = useStore();
+  const ref = useRef(null);
+  const chosen = new Set((value || "").split(",").filter(Boolean).map(Number));
+  const active = accounts.filter((a) => !a.archived);
+  useEffect(() => {
+    const outside = (e) => { if (!ref.current?.contains(e.target)) ref.current?.removeAttribute("open"); };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, []);
+  const toggle = (id) => {
+    if (!chosen.delete(id)) chosen.add(id);
+    onChange(chosen.size === active.length ? "" : [...chosen].join(","));
+  };
+  const text = !chosen.size ? "Alle Konten" : chosen.size === 1 ? accounts.find((a) => chosen.has(a.id))?.name : `${chosen.size} Konten`;
+  return html`<details class="dropdown" ref=${ref} onKeyDown=${(e) => e.key === "Escape" && ref.current.removeAttribute("open")}>
+    <summary>${text}</summary>
+    <div class="dropdown-menu">
+      <label class="check"><input type="checkbox" checked=${!chosen.size} onChange=${() => onChange("")} /><span>Alle Konten</span></label><hr />
+      ${active.map((a) => html`<label class="check" key=${a.id}><input type="checkbox" checked=${chosen.has(a.id)} onChange=${() => toggle(a.id)} /><span>${a.name}</span></label>`)}
+    </div>
+  </details>`;
+}
+
+/** Zeitraum: Voreinstellungen zuerst, dann freie Eingabe. value: {period, from, to} */
+export function PeriodFilter({ value, onChange, all }) {
+  const custom = value.period === "custom";
+  const choose = (id) => {
+    if (id === "custom") {
+      const [from, to] = periodRange(value.period) || [value.from || "", value.to || today()];
+      onChange({ period: "custom", from, to });
+    } else onChange({ period: id, from: "", to: "" });
+  };
+  return html`<span class="period">
+    <${Segmented} label="Zeitraum" value=${value.period} onChange=${choose}
+      options=${[...(all ? [["all", "Alle"]] : []), ...PERIODS.map(([id, text]) => [id, text]), ["custom", "Eigener"]]} />
+    ${custom && html`<span class="range"><input type="date" aria-label="Von" value=${value.from} max=${value.to || null} onChange=${(e) => onChange({ ...value, from: e.target.value })} />
+      <span>bis</span><input type="date" aria-label="Bis" value=${value.to} min=${value.from || null} onChange=${(e) => onChange({ ...value, to: e.target.value })} /></span>`}
+  </span>`;
+}
+/** Gewählter Zeitraum als [von, bis]; null solange unvollständig. */
+export function resolvePeriod({ period, from, to }) {
+  if (period === "all") return ["", ""];
+  if (period !== "custom") return periodRange(period);
+  return from && to && from <= to ? [from, to] : null;
+}
+
+export const PageHead = ({ title, text, children }) => html`<header class="page-head"><div><h1>${title}</h1>${text && html`<p>${text}</p>`}</div>
+  <div class="page-actions">${children}</div></header>`;
+
+/** Kennzahl mit Vergleich. better: "up" | "down" – welche Richtung erfreulich ist. */
+export function Stat({ label, value, delta, better = "up", hint }) {
+  const good = delta && (better === "up") === delta.positive;
+  return html`<div class="stat"><span class="stat-label">${label}</span><span class="stat-value">${value}</span>
+    ${delta && html`<span class=${`stat-delta ${good ? "good" : ""}`}>${delta.text}</span>`}
+    ${hint && html`<span class="stat-hint">${hint}</span>`}</div>`;
+}

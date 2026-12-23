@@ -1,0 +1,89 @@
+"""FastAPI-Anwendung: Sicherheitsschicht, API und statische Oberfläche."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import __version__, auth, db, demo, seed
+from .api import accounts, auth_routes, bank, categories, imports, planning, system, transactions
+from .banking.sync import SyncManager
+from .config import Config
+
+STATIC = Path(__file__).parent / "static"
+# Eigene Dateien, sonst nichts: kein CDN, keine Inline-Skripte, keine Einbettung in fremde Seiten.
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+CSRF_HEADER = "x-finanzen"
+
+
+def create_app(config: Config) -> FastAPI:
+    config.validate()
+    db.init_db(config.db_path)
+    with db.session(config.db_path) as conn:
+        seed.seed_categories(conn)
+        if config.demo:
+            demo.load(conn)
+
+    app = FastAPI(title="Finanzen", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.config = config
+    app.state.throttle = auth.LoginThrottle()
+    app.state.sync = SyncManager(config.db_path)
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/"):
+            # Fremde Webseiten können diesen Header nicht setzen (CSRF-Schutz zusätzlich zu SameSite=Strict).
+            if request.method not in ("GET", "HEAD") and request.headers.get(CSRF_HEADER) != "1":
+                return JSONResponse({"detail": "Anfrage abgelehnt."}, 403)
+            if not config.demo and path not in auth_routes.PUBLIC_PATHS and not _logged_in(request, config):
+                return JSONResponse({"detail": "Bitte anmelden."}, 401)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cache-Control"] = "no-store" if path.startswith("/api/") else "no-cache"
+        if config.https:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    # Schützt vor DNS-Rebinding: nur bekannte Hostnamen werden beantwortet.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.trusted_hosts)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Keine Eingabewerte zurückspiegeln: darunter könnten Passwörter sein.
+        fields = ", ".join(sorted({str(e["loc"][-1]) for e in exc.errors()}))
+        return JSONResponse({"detail": f"Eingabe unvollständig oder ungültig ({fields})."}, 422)
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def conflict(_: Request, __: sqlite3.IntegrityError) -> JSONResponse:
+        return JSONResponse({"detail": "Die Änderung passt nicht zu den vorhandenen Daten."}, 409)
+
+    for module in (auth_routes, accounts, transactions, categories, planning, imports, bank, system):
+        app.include_router(module.router)
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def _logged_in(request: Request, config: Config) -> bool:
+    token = request.cookies.get(auth.COOKIE)
+    if not token:
+        return False
+    with db.session(config.db_path) as conn:
+        return auth.session_valid(conn, token)

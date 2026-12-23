@@ -1,0 +1,103 @@
+import { api } from "./api.js";
+import { Icon, Notice, Overlays, Spinner, Store, toast } from "./components.js";
+import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary, useState } from "./util.js";
+import { Login } from "./pages/login.js";
+import { Dashboard } from "./pages/dashboard.js";
+import { Transactions } from "./pages/transactions.js";
+import { Reports } from "./pages/reports.js";
+import { Forecast } from "./pages/forecast.js";
+import { Contracts } from "./pages/contracts.js";
+import { Budgets } from "./pages/budgets.js";
+import { Accounts } from "./pages/accounts.js";
+import { Imports } from "./pages/imports.js";
+import { Bank } from "./pages/bank.js";
+import { Categories } from "./pages/categories.js";
+import { Settings } from "./pages/settings.js";
+
+// [Adresse, Titel, Symbol, Komponente]
+const PAGES = [
+  ["", "Übersicht", "home", Dashboard],
+  ["umsaetze", "Umsätze", "list", Transactions],
+  ["auswertung", "Auswertung", "chart", Reports],
+  ["forecast", "Forecast", "trend", Forecast],
+  ["vertraege", "Verträge", "repeat", Contracts],
+  ["budgets", "Budgets", "gauge", Budgets],
+];
+const ADMIN = [
+  ["konten", "Konten", "wallet", Accounts],
+  ["bank", "Bankverbindung", "bank", Bank],
+  ["import", "Datei-Import", "upload", Imports],
+  ["kategorien", "Kategorien & Regeln", "tag", Categories],
+  ["einstellungen", "Einstellungen", "settings", Settings],
+];
+
+function NavLink({ page, current }) {
+  const [path, title, icon] = page;
+  return html`<a href=${link(path)} aria-current=${current === path ? "page" : null}><${Icon} name=${icon} />${title}</a>`;
+}
+
+function Page({ component: Component, params }) {
+  const [error, reset] = useErrorBoundary();
+  if (error) {
+    return html`<${Notice} kind="error" action=${html`<button class="small" onClick=${reset}>Erneut versuchen</button>`}>
+      Diese Seite konnte nicht angezeigt werden (${error.message}).<//>`;
+  }
+  return html`<${Component} params=${params} />`;
+}
+
+function Shell({ session, onLogout }) {
+  const [route, setRoute] = useState(readRoute);
+  const [shared, setShared] = useState(null);
+  const reload = useCallback(async () => {
+    const [accounts, categories] = await Promise.all([api("/accounts"), api("/categories")]);
+    setShared({ accounts, categories });
+  }, []);
+  useEffect(() => {
+    reload().catch((error) => error.status !== 401 && toast(error.message, { kind: "error" }));
+    const update = () => setRoute(readRoute());
+    addEventListener("hashchange", update);
+    return () => removeEventListener("hashchange", update);
+  }, []);
+  const current = [...PAGES, ...ADMIN].find((p) => p[0] === route.page) || PAGES[0];
+  useEffect(() => {
+    document.title = `${current[1]} · Finanzen`;
+    scrollTo(0, 0);
+  }, [current[0]]);
+
+  return html`<${Store.Provider} value=${{ accounts: [], categories: [], ...shared, reload, session }}>
+    <div class="shell">
+      <nav class="sidebar" aria-label="Hauptmenü">
+        <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
+        ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${current[0]} />`)}
+        <div class="nav-label">Verwalten</div>
+        ${ADMIN.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${current[0]} />`)}
+        ${!session.demo && html`<div class="sidebar-foot"><button class="quiet" onClick=${onLogout}><${Icon} name="logout" />Abmelden</button></div>`}
+      </nav>
+      <div>
+        ${session.demo && html`<div class="demo-bar"><strong>Demo-Modus:</strong> Alle Personen, Konten und Umsätze sind erfunden. Änderungen werden beim Beenden verworfen.</div>`}
+        <main>${shared ? html`<${Page} key=${current[0]} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
+      </div>
+    </div>
+    <${Overlays} />
+  <//>`;
+}
+
+function App() {
+  const [session, setSession] = useState(null);
+  const [error, setError] = useState(null);
+  const check = useCallback(() => api("/session").then((s) => { setSession(s); setError(null); }, (e) => setError(e.message)), []);
+  useEffect(() => {
+    check();
+    addEventListener("finanzen:logged-out", check);
+    return () => removeEventListener("finanzen:logged-out", check);
+  }, []);
+  if (error) {
+    return html`<div class="login"><div class="card"><${Notice} kind="error">${error}<//><button onClick=${check}>Erneut versuchen</button></div></div>`;
+  }
+  if (!session) return html`<${Spinner} />`;
+  if (!session.authenticated) return html`<${Login} setup=${session.setup_required} onDone=${check} />`;
+  const logout = () => api("/logout", { method: "POST" }).then(check);
+  return html`<${Shell} session=${session} onLogout=${logout} />`;
+}
+
+render(html`<${App} />`, document.getElementById("app"));

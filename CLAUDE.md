@@ -1,0 +1,39 @@
+# Hinweise für Claude Code
+
+## Datenschutz: gilt immer, auch bei der Fehlersuche
+
+Der Besitzer dieses Repositorys will, dass Claude **keinen Zugriff auf sein Online-Banking** bekommt und **seine Finanzdaten nicht sieht**.
+
+- Das Datenverzeichnis nie lesen, auflisten oder kopieren: `~/.local/share/finanzen` (Linux), `~/Library/Application Support/Finanzen` (macOS), `%APPDATA%\Finanzen` (Windows) oder was in `FINANZEN_DATA_DIR` steht. Das gilt auch für Sicherungen und für exportierte Kontoauszüge (CSV, CAMT, MT940, PDF).
+- Die Anwendung nur mit `--demo` starten oder in Tests mit temporärem Verzeichnis. Nie gegen die echte Datenbank, nie gegen einen echten Bankserver.
+- Nie nach PIN, TAN, Anmeldename, IBAN oder Umsätzen fragen. Tauchen sie im Gespräch auf, darauf hinweisen und nicht weiterverwenden.
+- Bei Problemen mit dem Bankabruf genügt der Diagnosebericht aus der Oberfläche (Bankverbindung → Diagnosebericht). Er enthält nur Rückmeldecodes und Fähigkeiten der Bank. Fehlt eine Angabe, den Bericht im Code erweitern, statt Daten anzufordern.
+- Beispiele in Tests, Doku und Demo sind erfunden. IBANs: die Beispiel-IBAN `DE02 1203 0000 0000 2020 51` oder offensichtlich falsche.
+
+`.claude/settings.json` sperrt die wichtigsten Pfade zusätzlich. Diese Sperren nicht lockern.
+
+## Befehle
+
+```bash
+uv run finanzen --demo          # erfundene Daten, simulierte Bank, kein Login
+uv run pytest -n auto           # alle Tests
+uv run ruff check src tests
+```
+
+## Aufbau
+
+- `src/finanzen/importers/`: Dateiformate → `RawTransaction`
+- `src/finanzen/banking/`: FinTS-Abruf. `fints_connector.py` sendet nur Segmente aus `_READ_ONLY_SEGMENTS`; Überweisungen bleiben gesperrt.
+- `src/finanzen/services/`: Fachlogik ohne HTTP (Kontostände, Dubletten, Kategorien, Umbuchungen, Verträge, Forecast)
+- `src/finanzen/api/`: dünne HTTP-Schicht
+- `src/finanzen/static/`: Oberfläche ohne Build-Schritt (Preact + htm als eine mitgelieferte Datei)
+
+## Regeln im Code
+
+- Beträge sind ganze Cent (`*_cents`), Datumswerte ISO-Text. Nie `float` für Geld.
+- Kontostände werden aus Ankern (`balance_anchors`) plus Umsätzen berechnet, nie gespeichert.
+- Umbuchungen (`kind = 'transfer'`) zählen weder als Einnahme noch als Ausgabe.
+- Schemaänderungen als neue Migration in `db.py`, vorhandene Migrationen nicht ändern.
+- Keine Inline-Skripte und keine fremden Server im Frontend, die CSP blockiert beides. Texte aus Umsätzen nie als HTML einsetzen.
+- Diagrammfarben aus `app.css` verwenden. Einnahmen Blau, Ausgaben Orange, eine Achse, immer mit Tabellenansicht.
+- Oberfläche, Fehlermeldungen und Doku auf Deutsch.

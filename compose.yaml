@@ -1,0 +1,22 @@
+services:
+  finanzen:
+    build: .
+    restart: unless-stopped
+    # Nur vom selben Rechner erreichbar. Zugriff von außen über einen HTTPS-Proxy, siehe docs/server.md.
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      TZ: Europe/Berlin
+      # Hostname, unter dem die Anwendung aufgerufen wird, z. B. finanzen.example.org
+      FINANZEN_ALLOWED_HOSTS: ${FINANZEN_ALLOWED_HOSTS:-}
+      # Auf 1 setzen, sobald ein HTTPS-Proxy davor steht
+      FINANZEN_HTTPS: ${FINANZEN_HTTPS:-0}
+    volumes:
+      - finanzen-daten:/daten
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  finanzen-daten:
