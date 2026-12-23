@@ -12,12 +12,22 @@ from .base import Position
 _NUMBER = r"(N?)(\d+(?:,\d*)?)"
 
 
-def parse_positions(text: str) -> list[Position]:
-    """Wirft ValueError, wenn die Aufstellung nicht verlässlich lesbar ist: lieber kein Depotwert als ein falscher."""
+def parse_positions(parts: list[str]) -> list[Position]:
+    """Depotaufstellung auswerten. Die Bank darf sie an beliebiger Stelle in Teile trennen.
+
+    Wirft ValueError, wenn die Aufstellung nicht verlässlich lesbar ist: lieber kein Depotwert als ein falscher.
+    """
+    text = ""
+    for part in parts:
+        if text and not text.endswith("\n") and re.match(r":\d{2}[A-Z]?:", part):
+            text += "\n"  # Der Teil endet mit einer ganzen Zeile, nur der Umbruch fehlt.
+        text += part
     fields = _fields(text)
     positions, block = [], None
     for tag, value in fields:
         if (tag, value) == ("16R", "FIN"):
+            if block is not None:
+                raise ValueError("Die Depotaufstellung ist unvollständig.")
             block = []
         elif (tag, value) == ("16S", "FIN") and block is not None:
             positions.append(_position(block))

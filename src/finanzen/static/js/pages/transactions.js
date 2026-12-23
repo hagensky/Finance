@@ -198,14 +198,28 @@ export function TransactionForm({ onClose, onSaved, accountId }) {
     <${FormError} error=${error} /><//>`;
 }
 
+const marksOf = (tx) => ({ tags: tx.tags, tax_type: tx.tax_type || "", tax_amount_cents: tx.tax_amount_cents == null ? null : Math.abs(tx.tax_amount_cents) });
+const sameMarks = (a, b) => JSON.stringify([a.tags, a.tax_type, a.tax_amount_cents]) === JSON.stringify([b.tags, b.tax_type, b.tax_amount_cents]);
 const partsOf = (tx) => tx.splits.map(({ category_id, amount_cents, note }) => ({ category_id, amount_cents, note }));
 
 function Detail({ tx, onClose, refresh, setCategory }) {
   const manual = tx.source === "manual";
   const { values, field, check, patch } = useForm({
     note: tx.note, excluded: Boolean(tx.excluded), booking_date: tx.booking_date, amount_cents: tx.amount_cents, counterparty: tx.counterparty, purpose: tx.purpose,
-    tags: tx.tags, tax_type: tx.tax_type || "", tax_amount_cents: tx.tax_amount_cents == null ? null : Math.abs(tx.tax_amount_cents),
+    ...marksOf(tx),
   });
+  // Regeln können Schlagwörter und Steuerart vergeben, während der Dialog offen ist. Was der Benutzer hier selbst geändert hat, geht vor.
+  const marks = marksOf(tx);
+  const known = useRef(marks);
+  useEffect(() => {
+    const before = known.current;
+    known.current = marks;
+    if (sameMarks(before, marks)) return;
+    const added = values.tags.filter((t) => !before.tags.includes(t) && !marks.tags.includes(t));
+    const kept = marks.tags.filter((t) => values.tags.includes(t) || !before.tags.includes(t));
+    const own = values.tax_type !== before.tax_type || values.tax_amount_cents !== before.tax_amount_cents;
+    patch({ tags: [...kept, ...added], ...(own ? {} : { tax_type: marks.tax_type, tax_amount_cents: marks.tax_amount_cents }) });
+  }, [JSON.stringify(marks)]);
   const [parts, setParts] = useState(partsOf(tx)); // leer: nicht aufgeteilt
   const splitting = parts.length > 0;
   const saved = JSON.stringify(partsOf(tx));
@@ -221,14 +235,17 @@ function Detail({ tx, onClose, refresh, setCategory }) {
     if (splitting && rest !== 0) throw new Error("Die Teilbeträge ergeben zusammen noch nicht den Betrag des Umsatzes.");
     const { note, excluded, tags, tax_type, tax_amount_cents, ...own } = values;
     if (tax_type && tax_amount_cents > Math.abs(total)) throw new Error("Der steuerlich relevante Teil darf nicht größer sein als der Umsatz.");
-    await api(`/transactions/${tx.id}`, { method: "PATCH", body: { note, excluded, ...(manual ? own : {}) } });
     // Nur Geändertes senden: Was von Hand gesetzt ist, fassen Regeln und Zuordnungen später nicht mehr an.
+    // Schlagwörter zuerst, denn mit einem neuen Empfänger können Regeln gleich weitere vergeben.
+    if (JSON.stringify(tags) !== JSON.stringify(tx.tags)) await api(`/transactions/${tx.id}/tags`, { method: "PUT", body: { tags } });
+    await api(`/transactions/${tx.id}`, { method: "PATCH", body: { note, excluded, ...(manual ? own : {}) } });
     if (JSON.stringify(parts) !== saved || (splitting && total !== tx.amount_cents)) {
       await api(`/transactions/${tx.id}/splits`, { method: "PUT", body: parts.map((p) => ({ category_id: p.category_id, amount_cents: p.amount_cents || 0, note: p.note || "" })) });
     }
-    if (JSON.stringify(tags) !== JSON.stringify(tx.tags)) await api(`/transactions/${tx.id}/tags`, { method: "PUT", body: { tags } });
     const direction = total < 0 ? -1 : 1;
-    await api(`/transactions/${tx.id}/tax`, { method: "PUT", body: { tax_type: tax_type || null, amount_cents: tax_type && tax_amount_cents ? tax_amount_cents * direction : null } });
+    if (!sameMarks({ ...marks, tax_type, tax_amount_cents }, marks) || (tax_amount_cents && direction !== sign)) {
+      await api(`/transactions/${tx.id}/tax`, { method: "PUT", body: { tax_type: tax_type || null, amount_cents: tax_type && tax_amount_cents ? tax_amount_cents * direction : null } });
+    }
     await refresh();
     onClose();
   });
@@ -307,7 +324,7 @@ function LinkedOrders({ tx, refresh, splitting, onSplit }) {
     ${data.linked.length ? html`<ul class="simple-list">${data.linked.map((o) => line(o, html`<button type="button" class="quiet icon-only" aria-label=${`Zuordnung zu ${orderText(o)} lösen`} title="Zuordnung lösen" onClick=${() => save(data.linked.filter((x) => x.id !== o.id))}><${Icon} name="close" /></button>`))}</ul>`
       : html`<p class="hint">Noch keine Zahlung zugeordnet.</p>`}
     ${data.linked.length > 0 && sum !== tx.amount_cents && html`<p class="hint">Zusammen ${eur(Math.abs(sum))}, der Umsatz beträgt ${eur(Math.abs(tx.amount_cents))}.</p>`}
-    ${choosing && html`<ul class="simple-list order-choices">${data.others.map((o) => line(o, html`<button type="button" class="small" onClick=${() => save([...data.linked, o])}>Zuordnen</button>`))}</ul>`}
+    ${choosing && data.others.length > 0 && html`<ul class="simple-list order-choices">${data.others.map((o) => line(o, html`<button type="button" class="small" onClick=${() => save([...data.linked, o])}>Zuordnen</button>`))}</ul>`}
     ${pieces.length > 1 && !splitting && html`<div><button type="button" class="small" onClick=${() => onSplit(pieces)}>${data.provider === "amazon" ? "Nach Artikeln aufteilen" : "Nach Zahlungen aufteilen"}</button></div>`}
   </div>`;
 }

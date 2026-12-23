@@ -98,7 +98,7 @@ def decide_seasonal(body: SeasonalIn, conn: Db) -> dict:
         """INSERT INTO seasonal_items(category_id, month, amount_cents, based_on, status, created_at)
            VALUES (:category_id, :month, :amount_cents, :based_on, :status, :created_at)
            ON CONFLICT(category_id, month) DO UPDATE SET amount_cents = excluded.amount_cents, based_on = excluded.based_on,
-               status = excluded.status""", {**body.model_dump(), "created_at": now_iso()})
+               status = excluded.status, created_at = excluded.created_at""", {**body.model_dump(), "created_at": now_iso()})
     return {"ok": True}
 
 

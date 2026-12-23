@@ -14,6 +14,7 @@ from ..db import rows
 from .forecast import forecast
 from .ledger import AccountLedger, load_ledgers
 from .schedule import add_months
+from .variable import forecast_accounts
 
 HORIZON_MONTHS = 24
 MAX_YEARS = 50
@@ -44,7 +45,9 @@ class _Projection:
     """Voraussichtlicher Kontostand: zwei Jahre nach dem Forecast, danach mit gleichbleibender Rate."""
 
     def __init__(self, conn: sqlite3.Connection, ledger: AccountLedger, today: date) -> None:
-        points = forecast(conn, HORIZON_MONTHS, [ledger.account_id], today=today)["points"]
+        # Verträge ohne eingetragenes Konto gehen eher vom Girokonto ab, außer es gibt gar kein anderes.
+        only_account = set(forecast_accounts(conn)) <= {ledger.account_id}
+        points = forecast(conn, HORIZON_MONTHS, [ledger.account_id], today=today, unassigned=only_account)["points"]
         self.points = [(p["date"], p["balance_cents"]) for p in points]
         start, year = self.points[0][1], self.points[min(365, len(self.points) - 1)][1]
         self.monthly_cents = round((year - start) / 12)

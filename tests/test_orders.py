@@ -188,6 +188,27 @@ def test_amazon_shipments_and_whole_order(conn):
     assert tx_row(conn, -1200)["merchant"] == ""  # Amazon bleibt Amazon
 
 
+def test_rejecting_the_whole_order_keeps_its_shipments(conn):
+    account = make_account(conn)
+    bank(conn, account, tx("2026-12-03", -50, "AMZN Mktp DE"), tx("2026-12-03", -20, "AMZN Mktp DE"), tx("2026-12-04", -30, "AMZN Mktp DE"))
+    orders.store(conn, amazon(("1", "a", "2026-12-02", {"Buch": -20}), ("1", "b", "2026-12-03", {"Lampe": -30})), "x")
+    whole = next(u for u in orders.unclear(conn) if u["amount_cents"] == -5000)
+    orders.ignore(conn, whole["order_ids"])
+    assert orders.unclear(conn) == []
+    assert [tx_row(conn, amount)["merchant_items"] for amount in (-5000, -2000, -3000)] == ["", "Buch", "Lampe"]
+
+
+def test_rejected_payment_is_not_offered_again(conn):
+    account = make_account(conn)
+    bank(conn, account, tx("2026-12-03", -5, "PayPal", "eins"), tx("2026-12-05", -5, "PayPal", "zwei"))
+    file = paypal(("A", "2026-12-02", -5, "Alpha"))
+    orders.store(conn, file, "x")
+    [question] = orders.unclear(conn)
+    orders.ignore(conn, question["order_ids"])
+    orders.store(conn, file, "x")
+    assert orders.unclear(conn) == [] and {r[0] for r in conn.execute("SELECT merchant FROM transactions")} == {""}
+
+
 def test_collective_booking_is_split_by_rules(conn):
     account = make_account(conn)
     for pattern, slug in (("buch", "hobby"), ("lampe", "furnishing")):

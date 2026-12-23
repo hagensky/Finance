@@ -81,13 +81,13 @@ def baseline(conn: sqlite3.Connection, account_ids: list[int], today: date, seas
     }
 
 
-def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: date, end: date) -> list[dict]:
+def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: date, end: date, unassigned: bool) -> list[dict]:
     liquid = set(account_ids)
     events = []
     for contract in recurring.list_contracts(conn, today):
         if contract["status"] not in ("active", "suggested"):
             continue
-        if contract["account_id"] is not None and contract["account_id"] not in liquid:
+        if contract["account_id"] not in liquid and not (unassigned and contract["account_id"] is None):
             continue
         if contract["counter_account_id"] in liquid:
             continue  # Umbuchung innerhalb der betrachteten Konten
@@ -97,7 +97,6 @@ def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: d
                 "date": day.isoformat(), "name": contract["name"], "amount_cents": contract["amount_cents"],
                 "kind": kind, "recurring_id": contract["id"], "category_id": contract["category_id"],
                 "category_name": contract["category_name"], "planned": contract["interval"] == "once",
-                "rare": seasonal.is_rare(contract["interval"]),
             })
     marks = ",".join("?" * len(account_ids))
     for tx in conn.execute(
@@ -115,13 +114,13 @@ def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: d
             "date": tx["booking_date"], "name": tx["counterparty"] or tx["purpose"] or "Geplanter Umsatz",
             "amount_cents": tx["amount_cents"], "kind": tx["kind"] or ("income" if tx["amount_cents"] > 0 else "expense"),
             "recurring_id": None, "category_id": tx["category_id"], "category_name": tx["category_name"], "planned": True,
-            "rare": True,
         })
     return sorted(events, key=lambda e: (e["date"], e["amount_cents"]))
 
 
 def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] | None = None,
-             scenario: Scenario | None = None, today: date | None = None) -> dict:
+             scenario: Scenario | None = None, today: date | None = None, unassigned: bool = True) -> dict:
+    """`unassigned`: Verträge ohne eingetragenes Konto mitzählen."""
     today = today or date.today()
     scenario = scenario or Scenario()
     if not account_ids:
@@ -135,7 +134,7 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
     start_balance = sum(ledger.balance(today) for ledger in ledgers.values())
     seasonal_items = seasonal.for_accounts(conn, account_ids)
     base = baseline(conn, account_ids, today, seasonal_items)
-    events = _scheduled_events(conn, account_ids, today, end)
+    events = _scheduled_events(conn, account_ids, today, end, unassigned)
     typical = {c["category_id"]: c["typical_cents"] for c in base["categories"]}
     seasonal_months = seasonal.upcoming(conn, seasonal_items, account_ids, events, typical, today, end)
     seasonal_per_day: dict[str, float] = defaultdict(float)

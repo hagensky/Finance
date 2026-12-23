@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import groupby
@@ -74,15 +75,16 @@ def store(conn: sqlite3.Connection, file: OrderFile, label: str) -> ImportResult
     known: dict[str, list[sqlite3.Row]] = defaultdict(list)
     for row in conn.execute("SELECT * FROM orders WHERE provider = ?", (file.provider,)):
         known[row["order_ref"]].append(row)
+    rejected = {r[0] for r in conn.execute("SELECT order_id FROM order_rejections WHERE combination = CAST(order_id AS TEXT)")}
     new_count = 0
     for order_ref, group in groupby(sorted(file.orders, key=lambda o: o.order_ref), key=lambda o: o.order_ref):
         group = list(group)
         references = {o.reference for o in group}
         # Eine Bestellung bekommt nachträglich Versanddaten: Alte, noch offene Angaben ersetzen.
         outdated = [r for r in known[order_ref] if r["reference"] not in references]
-        settled = [r["amount_cents"] for r in outdated if r["transaction_id"] or r["ignored"]]
-        conn.executemany("DELETE FROM orders WHERE id = ?",
-                         [(r["id"],) for r in outdated if not (r["transaction_id"] or r["ignored"])])
+        decided = [r for r in outdated if r["transaction_id"] or r["ignored"] or r["id"] in rejected]
+        settled = [r["amount_cents"] for r in decided]
+        conn.executemany("DELETE FROM orders WHERE id = ?", [(r["id"],) for r in outdated if r not in decided])
         if settled and sum(settled) == sum(o.amount_cents for o in group):
             continue  # Dieselbe Bestellung, nur anders auf Lieferungen verteilt.
         existing = {r["reference"] for r in known[order_ref]}
@@ -146,12 +148,17 @@ def _candidates(conn: sqlite3.Connection) -> list[_Bundle]:
                    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.transaction_id = t.id)
                  ORDER BY t.booking_date, t.id""", (_shift(first, -DAYS_BEFORE), *hints)):
             by_amount[provider, tx["amount_cents"]].append(dict(tx))
+    rejections: dict[str, set[int]] = defaultdict(set)
+    for row in conn.execute("SELECT * FROM order_rejections"):
+        rejections[row["combination"]].add(row["order_id"])
     bundles = []
     for (provider, _), group in pending.items():
         same_day = [list(g) for _, g in groupby(group, key=lambda o: o["date"])]
         distinct = {b.ids: b for b in (_Bundle(g) for g in ([o] for o in group))}
         distinct |= {b.ids: b for b in (_Bundle(g) for g in [*same_day, group])}
         for bundle in distinct.values():
+            if rejections.get(_combination(bundle.ids)) == bundle.ids:
+                continue
             bundle.candidates = [t for t in by_amount[provider, bundle.amount_cents] if bundle.accepts(t["booking_date"])]
             bundles.append(bundle)
     _prefer_named(bundles)
@@ -221,8 +228,14 @@ def link(conn: sqlite3.Connection, transaction_id: int, order_ids: list[int]) ->
     match(conn)  # Vielleicht ist dadurch anderes eindeutig geworden.
 
 
+def _combination(order_ids: Iterable[int]) -> str:
+    return ",".join(map(str, sorted(order_ids)))
+
+
 def ignore(conn: sqlite3.Connection, order_ids: list[int]) -> None:
-    conn.executemany("UPDATE orders SET ignored = 1 WHERE id = ? AND transaction_id IS NULL", [(i,) for i in order_ids])
+    """Genau diese Kombination ablehnen. Die einzelnen Lieferungen einer Bestellung bleiben für sich im Rennen."""
+    conn.executemany("INSERT OR IGNORE INTO order_rejections(order_id, combination) VALUES (?, ?)",
+                     [(i, _combination(set(order_ids))) for i in set(order_ids)])
     match(conn)
 
 

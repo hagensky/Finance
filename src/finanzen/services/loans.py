@@ -31,7 +31,7 @@ def overview(conn: sqlite3.Connection, account_id: int, today: date, changes: Ch
     row = conn.execute("SELECT * FROM loans WHERE account_id = ?", (account_id,)).fetchone()
     result = {"debt_cents": debt, "terms": None, "plan": None, "scenario": None,
               "reported": {"date": ledger.anchor_dates[-1], "debt_cents": -ledger.anchor_amounts[-1]} if ledger.anchor_dates else None,
-              "estimated": bool(ledger.repayments)}
+              "estimated": any(day > ledger.anchor_dates[-1] for day, _ in ledger.repayments)}
     if row is None:
         return result
     terms = Terms.from_row(row)

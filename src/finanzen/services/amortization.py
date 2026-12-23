@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import takewhile
 
 from .schedule import add_months, month_start
 
@@ -62,6 +63,11 @@ class Schedule:
 def monthly_interest(debt_cents: int, rate_millis: int) -> int:
     """Kaufmännisch auf den Cent gerundet."""
     return (2 * debt_cents * rate_millis + _RATE_UNIT) // (2 * _RATE_UNIT)
+
+
+def payment_dates(after: date, until: date, day: int) -> list[date]:
+    """Zahltage nach `after` bis einschließlich `until`."""
+    return list(takewhile(lambda d: d <= until, _payment_dates(after, day)))
 
 
 def _payment_dates(after: date, day: int):

@@ -179,13 +179,16 @@ def year_comparison(conn: sqlite3.Connection, year: int, account_ids: list[int] 
     changes = [{"kind": kind, "category_id": c["category_id"], "name": g["name"] if c["category_id"] == g["category_id"] else c["name"],
                 "difference_cents": c["current_cents"] - c["previous_cents"]}
                for kind, groups in (("expense", expense), ("income", income)) for g in groups for c in g["children"] or [g]]
-    earliest = conn.execute("SELECT MIN(booking_date) FROM transactions").fetchone()[0]
+    first = {r["account_id"]: r["day"] for r in conn.execute(
+        "SELECT account_id, MIN(booking_date) AS day FROM transactions GROUP BY account_id")}
+    earliest = min(first.values(), default=None)
+    chosen = min((day for account_id, day in first.items() if not account_ids or account_id in account_ids), default=None)
     return {
         "year": year, "from": start.isoformat(), "to": end.isoformat(), "partial": end < date(year, 12, 31),
         "previous_from": before_start.isoformat(), "previous_to": before_end.isoformat(),
         "years": list(range(today.year, int(earliest[:4]) - 1, -1)) if earliest else [today.year],
         # Beginnen die Umsätze erst im Vorjahr, fehlt dort ein Stück, und der Vergleich hinkt.
-        "previous_since": earliest if earliest and earliest > (before_start + timedelta(days=5)).isoformat() else None,
+        "previous_since": chosen if chosen and chosen > (before_start + timedelta(days=5)).isoformat() else None,
         "totals": _totals(current), "previous_totals": _totals(previous),
         "months": monthly(current), "previous_months": monthly(previous),
         "expense": expense, "income": income,

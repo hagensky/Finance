@@ -3,7 +3,7 @@
 Ein Anker ist der Stand am Ende eines Tages. Davor und danach wird mit den Umsätzen gerechnet,
 deshalb stimmen auch Salden für Zeiträume vor dem ersten gemeldeten Kontostand.
 
-Kredite ohne eigene Umsätze sinken nach dem letzten Anker nach ihrem Tilgungsplan.
+Bei Krediten liefert die Bank oft keine Umsätze. Dann sinkt die Schuld nach dem letzten Anker nach ihrem Tilgungsplan.
 
 Banken melden den Stand allerdings oft mitten am Tag. Was am selben Tag noch gebucht wird, fehlt dann
 im Anker und kommt erst mit einem späteren Import dazu (`intraday`).
@@ -29,7 +29,7 @@ class AccountLedger:
     anchor_dates: list[str] = field(default_factory=list)
     anchor_base: list[int] = field(default_factory=list)  # Saldo = base + laufende Summe
     anchor_amounts: list[int] = field(default_factory=list)
-    repayments: list[tuple[str, int]] = field(default_factory=list)  # geplante Tilgung nach dem letzten Anker
+    repayments: list[tuple[str, int]] = field(default_factory=list)  # Tilgung bei Krediten, die nicht als Umsatz vorliegt
 
     def movement_until(self, day: str) -> int:
         index = bisect_right(self.dates, day)
@@ -40,7 +40,8 @@ class AccountLedger:
         if not self.anchor_dates:
             return self.movement_until(day)
         index = max(bisect_right(self.anchor_dates, day) - 1, 0)
-        planned = sum(amount for paid_on, amount in self.repayments if paid_on <= day)
+        since = self.anchor_dates[index]
+        planned = sum(amount for paid_on, amount in self.repayments if since < paid_on <= day)
         return self.anchor_base[index] + self.movement_until(day) + planned
 
     @property
@@ -96,18 +97,42 @@ def load_ledgers(conn: sqlite3.Connection, account_ids: list[int] | None = None)
             _add_anchors(ledgers[account_id], reported)
     for row in conn.execute("SELECT * FROM loans"):
         if row["account_id"] in ledgers:
-            _add_repayments(ledgers[row["account_id"]], amortization.Terms.from_row(row))
+            _add_repayments(conn, ledgers[row["account_id"]], amortization.Terms.from_row(row))
     return ledgers
 
 
-def _add_repayments(ledger: AccountLedger, terms: amortization.Terms) -> None:
-    if not ledger.anchor_dates or (ledger.dates and ledger.dates[-1] > ledger.anchor_dates[-1]):
-        return  # Die Bank liefert die Zahlungen selbst.
-    since = date.fromisoformat(ledger.anchor_dates[-1])
+def _add_repayments(conn: sqlite3.Connection, ledger: AccountLedger, terms: amortization.Terms) -> None:
+    """Tilgung ergänzen, wo Umsätze fehlen: zwischen zwei Ankern gleichmäßig, nach dem letzten nach Plan.
+
+    Von Hand erfasste Umsätze, etwa eine Sondertilgung, kommen zum Plan hinzu. Sobald die Bank selbst Umsätze liefert,
+    zählen nur noch die.
+    """
+    if not ledger.anchor_dates:
+        return
+    anchors = [date.fromisoformat(d) for d in ledger.anchor_dates]
+    for i, (start, end) in enumerate(zip(anchors, anchors[1:], strict=False)):
+        missing = ledger.anchor_base[i + 1] - ledger.anchor_base[i]
+        days = amortization.payment_dates(start, end, terms.payment_day)
+        if missing > 0 and days:
+            share = missing // len(days)
+            ledger.repayments += [(d.isoformat(), share) for d in days[:-1]]
+            ledger.repayments.append((days[-1].isoformat(), missing - share * (len(days) - 1)))
+
+    since, today = anchors[-1], date.today()
     debt = -ledger.balance(since)
-    if debt > 0:
-        ledger.repayments = [(row.date.isoformat(), row.principal_cents)
-                             for row in amortization.schedule(debt, terms, since, until=date.today()).rows]
+    movements = conn.execute(
+        "SELECT booking_date, SUM(amount_cents) AS amount, MAX(source <> 'manual') AS from_bank FROM transactions "
+        "WHERE account_id = ? AND booking_date > ? GROUP BY booking_date ORDER BY booking_date",
+        (ledger.account_id, since.isoformat())).fetchall()
+    for day, amount, from_bank in [*((date.fromisoformat(m["booking_date"]), m["amount"], m["from_bank"]) for m in movements),
+                                   (today, 0, False)]:
+        until = min(today, day - timedelta(days=1) if from_bank else day)
+        planned = amortization.schedule(debt, terms, since, until=until).rows
+        ledger.repayments += [(row.date.isoformat(), row.principal_cents) for row in planned]
+        if from_bank or day >= today:
+            break
+        debt = (planned[-1].balance_cents if planned else debt) - amount
+        since = day
 
 
 def _add_anchors(ledger: AccountLedger, reported: list[sqlite3.Row]) -> None:

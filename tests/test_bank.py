@@ -12,6 +12,7 @@ from fints.models import SEPAAccount
 from finanzen.banking.base import BankError, ConnectionSettings, FetchedAccount, FetchResult
 from finanzen.banking.fints_connector import FinTSConnector
 from finanzen.banking.sync import store_result
+from finanzen.importers.mt535 import parse_positions
 from finanzen.services import holdings
 
 
@@ -91,6 +92,21 @@ def test_depot_positions(conn, with_tan):
     shown = holdings.overview(conn, account, date.today())
     assert shown["sum_cents"] == shown["balance_cents"] == 1609267
     assert [p["name"] for p in shown["positions"]] == ["BEISPIEL ETF ÜBERSEE", "MUSTER ANLEIHE 26/36"]
+
+
+def test_depot_statement_in_parts():
+    """Die Bank darf die Aufstellung überall trennen, auch mitten in einer Zeile."""
+    text = fake_bank.DEPOT_STATEMENT.replace("\n", "\r\n")
+    whole = parse_positions([text])
+    assert [p.value_cents for p in whole] == [1326667, 282600]
+    for cut in range(1, len(text)):
+        assert parse_positions([text[:cut], text[cut:]]) == whole, cut
+    lines = text.splitlines()
+    # Vollständige Zeilen, nur der Umbruch zwischen beiden Teilen fehlt.
+    border = lines.index(":16S:FIN") + 1
+    assert parse_positions(["\r\n".join(lines[:border]), "\r\n".join(lines[border:])]) == whole
+    with pytest.raises(ValueError, match="unvollständig"):
+        parse_positions([text[:text.index(":16S:FIN")], text[text.index(":16R:FIN"):]])
 
 
 @pytest.mark.parametrize("answer", ["0020", ":16R:GENL\n:16S:GENL\n-\n"])

@@ -18,8 +18,8 @@ from .schedule import add_months, month_end, month_start
 # Auffällig ist ein Monat, der mindestens das Doppelte des üblichen kostet, und das um einen nennenswerten Betrag.
 MIN_EXTRA_CENTS = 100_00
 MAX_SUGGESTIONS = 12
-# Zahlungen in diesen Abständen sind selbst jahreszeitlich und dürfen nicht zusätzlich zum saisonalen Posten zählen.
-_RARE = ("quarterly", "halfyearly", "yearly", "once")
+# Verträge in diesen Abständen sind selbst jahreszeitlich.
+_RARE = ("quarterly", "halfyearly", "yearly")
 
 
 def suggestions(conn: sqlite3.Connection, today: date) -> dict:
@@ -65,7 +65,7 @@ def suggestions(conn: sqlite3.Connection, today: date) -> dict:
 
 def accepted(conn: sqlite3.Connection) -> list[dict]:
     return rows(conn.execute(
-        """SELECT s.id, s.category_id, s.month, s.amount_cents, s.based_on, c.name FROM seasonal_items s
+        """SELECT s.id, s.category_id, s.month, s.amount_cents, s.based_on, s.created_at, c.name FROM seasonal_items s
              JOIN categories c ON c.id = s.category_id WHERE s.status = 'accepted' ORDER BY s.month, c.name"""))
 
 
@@ -120,10 +120,12 @@ def upcoming(conn: sqlite3.Connection, items: list[dict], account_ids: list[int]
         for item in items:
             if item["month"] != month.month:
                 continue
+            included = _included_contracts(conn, item)
             covered = sum(e["amount_cents"] for e in events
-                          if e["category_id"] == item["category_id"] and e["rare"] and e["date"][:7] == key)
+                          if e["category_id"] == item["category_id"] and e["date"][:7] == key
+                          and (e["planned"] or e["recurring_id"] in included))
             if month <= today:
-                covered += min(0, _spent(conn, item["category_id"], account_ids, month, today)
+                covered += min(0, _spent(conn, item["category_id"], account_ids, included, month, today)
                                - typical.get(item["category_id"], 0))
             amount = min(0, item["amount_cents"] - min(0, covered))
             if amount:
@@ -133,15 +135,24 @@ def upcoming(conn: sqlite3.Connection, items: list[dict], account_ids: list[int]
     return result
 
 
-def _spent(conn: sqlite3.Connection, category_id: int, account_ids: list[int], start: date, end: date) -> int:
-    """Bisherige Ausgaben der Kategorie im laufenden Monat, ohne monatliche Verträge."""
+def _included_contracts(conn: sqlite3.Connection, item: dict) -> set[int]:
+    """Verträge, deren Zahlungen im saisonalen Betrag stecken, weil sie erst nach der Zustimmung als Vertrag erkannt wurden.
+
+    Ältere Verträge waren beim Vorschlag schon herausgerechnet und kommen zum saisonalen Posten hinzu.
+    """
+    return {r[0] for r in conn.execute(
+        f"""SELECT r.id FROM recurring r WHERE r.interval IN ({','.join('?' * len(_RARE))}) AND r.created_at > ?
+               AND EXISTS (SELECT 1 FROM entries e WHERE e.recurring_id = r.id AND e.category_id = ?
+                                                     AND substr(e.booking_date, 1, 7) = ?)""",
+        (*_RARE, item["created_at"], item["category_id"], item["based_on"]))}
+
+
+def _spent(conn: sqlite3.Connection, category_id: int, account_ids: list[int], included: set[int], start: date, end: date) -> int:
+    """Bisherige Ausgaben der Kategorie im laufenden Monat, ohne Verträge, die nicht im saisonalen Betrag stecken."""
     return conn.execute(
         f"""SELECT COALESCE(SUM(e.amount_cents), 0) FROM entries e LEFT JOIN recurring r ON r.id = e.recurring_id
              WHERE e.category_id = ? AND e.excluded = 0 AND e.booking_date BETWEEN ? AND ?
                AND e.account_id IN ({','.join('?' * len(account_ids))})
-               AND (r.id IS NULL OR r.interval IN ({','.join('?' * len(_RARE))}))""",
-        (category_id, start.isoformat(), end.isoformat(), *account_ids, *_RARE)).fetchone()[0]
-
-
-def is_rare(interval: str) -> bool:
-    return interval in _RARE
+               AND (r.id IS NULL OR r.interval = 'once' OR (r.status = 'ended' AND r.ended_on IS NULL)
+                    OR r.id IN ({','.join('?' * len(included))}))""",
+        (category_id, start.isoformat(), end.isoformat(), *account_ids, *included)).fetchone()[0]

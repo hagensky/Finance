@@ -70,11 +70,15 @@ function DebtChart({ debt, plan, scenario, terms, loading }) {
   const dates = [...new Set([...base, ...(other || [])].map((p) => p.date))].sort();
   const ends = terms.fixed_until && dates.find((d) => d >= terms.fixed_until);
   const series = [...(other ? [{ label: "Mit deinen Annahmen", color: "var(--series-1)", points: other }] : []), { label: "Nach Vertrag", color: other ? "var(--muted-series)" : "var(--series-1)", points: base }];
-  const yearly = (schedule) => new Map(schedule.rows.map((r) => [r.date.slice(0, 4), r.balance_cents]));
-  const [rows, changed] = [yearly(plan), scenario && yearly(scenario)];
+  /** Restschuld am Jahresende. Nach der letzten Rate ist sie nur dann null, wenn der Kredit wirklich abbezahlt ist. */
+  const yearly = (schedule) => {
+    const known = new Map(schedule.rows.map((r) => [r.date.slice(0, 4), r.balance_cents]));
+    return (year) => (known.has(year) ? eur(known.get(year)) : schedule.paid_off_on ? eur(0) : "nicht absehbar");
+  };
+  const [contract, changed] = [yearly(plan), scenario && yearly(scenario)];
   const years = [...new Set(dates.slice(1).map((d) => d.slice(0, 4)))];
   return html`<${ChartCard} title="Restschuld" loading=${loading} legend=${other && series.map((s) => ({ label: s.label, color: s.color, shape: "line" }))}
-      table=${{ head: ["Ende des Jahres", "Nach Vertrag", ...(changed ? ["Mit deinen Annahmen"] : [])], rows: years.map((y) => [y, eur(rows.get(y) ?? 0), ...(changed ? [eur(changed.get(y) ?? 0)] : [])]) }}>
+      table=${{ head: ["Ende des Jahres", "Nach Vertrag", ...(changed ? ["Mit deinen Annahmen"] : [])], rows: years.map((y) => [y, contract(y), ...(changed ? [changed(y)] : [])]) }}>
     <${LineChart} dates=${dates} series=${series} height=${280} fromZero axis=${dates.length > 36 ? "years" : "months"} label="Verlauf der Restschuld" marker=${ends ? { date: ends, label: "Ende der Zinsbindung" } : null} /><//>`;
 }
 
@@ -121,6 +125,6 @@ function TermsForm({ account, data, onClose, onSaved }) {
       <${Field} label="Rate im Monat" hint="Zinsen und Tilgung zusammen"><${MoneyInput} value=${values.payment_cents} onChange=${(v) => patch({ payment_cents: v })} /><//>
       <${Field} label="Abbuchung am" hint="Tag im Monat"><input type="number" min="1" max="31" required ...${field("payment_day")} /><//>
       <${Field} label="Zinsbindung bis" hint="Optional"><input type="date" ...${field("fixed_until")} /><//></div>
-    <p class="hint">Für Kredite mit gleichbleibender Rate. Gibt es zu diesem Konto keine Umsätze, sinkt die Restschuld in der Vermögensübersicht von selbst nach diesem Plan. Mit „Kontostand“ unter Konten bestätigst du sie ab und zu.</p>
+    <p class="hint">Für Kredite mit gleichbleibender Rate. Liefert die Bank zu diesem Konto keine Umsätze, sinkt die Restschuld von selbst nach diesem Plan. Eine Sondertilgung erfasst du als Umsatz auf dem Kreditkonto. Mit „Kontostand“ unter Konten bestätigst du den Stand ab und zu.</p>
     <${FormError} error=${error} /><//>`;
 }

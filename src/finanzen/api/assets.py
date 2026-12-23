@@ -87,9 +87,8 @@ def get_loan(
 @router.put("/loan")
 def save_loan(account_id: int, body: LoanIn, conn: Db) -> dict:
     _account(conn, account_id, "loan", "Konditionen gibt es nur bei Krediten.")
-    if body.debt_cents is not None:
-        ledger.set_anchor(conn, account_id, date.today(), -body.debt_cents, "manual")
-    debt = -ledger.load_ledgers(conn, [account_id])[account_id].balance(date.today())
+    balance = _balance(conn, account_id) if body.debt_cents is None else -body.debt_cents
+    debt = -balance
     if body.payment_cents <= amortization.monthly_interest(max(0, debt), body.rate_millis):
         raise HTTPException(422, "Diese Rate deckt nicht einmal die Zinsen, die Schuld würde wachsen. Bitte Rate und Zinssatz prüfen.")
     conn.execute(
@@ -98,10 +97,23 @@ def save_loan(account_id: int, body: LoanIn, conn: Db) -> dict:
            ON CONFLICT(account_id) DO UPDATE SET rate_millis = excluded.rate_millis, payment_cents = excluded.payment_cents,
                payment_day = excluded.payment_day, fixed_until = excluded.fixed_until""",
         {**body.model_dump(mode="json", exclude={"debt_cents"}), "account_id": account_id, "created_at": now_iso()})
+    _keep_balance(conn, account_id, balance)
     return {"ok": True}
 
 
 @router.delete("/loan")
 def delete_loan(account_id: int, conn: Db) -> dict:
+    balance = _balance(conn, account_id)
     conn.execute("DELETE FROM loans WHERE account_id = ?", (account_id,))
+    _keep_balance(conn, account_id, balance)
     return {"ok": True}
+
+
+def _balance(conn, account_id: int) -> int:
+    return ledger.load_ledgers(conn, [account_id])[account_id].balance(date.today())
+
+
+def _keep_balance(conn, account_id: int, balance: int) -> None:
+    """Neue Konditionen gelten ab heute. Ohne festgehaltenen Stand würden sie auch die Raten der Vergangenheit ändern."""
+    if _balance(conn, account_id) != balance:
+        ledger.set_anchor(conn, account_id, date.today(), balance, "manual")

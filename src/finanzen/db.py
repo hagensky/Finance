@@ -334,11 +334,17 @@ MIGRATIONS: list[str] = [
         merchant       TEXT NOT NULL,
         items          TEXT NOT NULL DEFAULT '[]',  -- JSON: [{"name", "amount_cents"}]
         transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
-        ignored        INTEGER NOT NULL DEFAULT 0,  -- von Hand: gehört zu keinem Bankumsatz
+        ignored        INTEGER NOT NULL DEFAULT 0,  -- von Hand vom Umsatz gelöst, nicht wieder automatisch zuordnen
         UNIQUE (provider, reference)
     );
     CREATE INDEX idx_orders_transaction ON orders(transaction_id);
     CREATE INDEX idx_orders_import ON orders(import_id);
+    -- "Keiner davon" gilt nur für genau diese Kombination von Zahlungen, etwa die ganze Bestellung.
+    CREATE TABLE order_rejections (
+        order_id    INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        combination TEXT NOT NULL,  -- IDs aller Zahlungen der Kombination
+        PRIMARY KEY (order_id, combination)
+    ) WITHOUT ROWID;
     -- 1: Der Benutzer hat über die Aufteilung entschieden, die automatische Aufteilung lässt den Umsatz in Ruhe.
     ALTER TABLE transactions ADD COLUMN split_by_hand INTEGER NOT NULL DEFAULT 0;
     UPDATE transactions SET split_by_hand = 1 WHERE id IN (SELECT transaction_id FROM transaction_splits);

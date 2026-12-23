@@ -109,7 +109,7 @@ class ReadOnlyClient(FinTS3PinTanClient):
         def positions(responses):
             if not responses and not any(code == "3010" for code, _ in self.response_log[asked:]):  # 3010: keine Einträge
                 raise ValueError("Die Bank hat keine Depotaufstellung geliefert.")
-            return [p for s in responses for p in parse_positions(s.holdings.decode("iso-8859-1"))]
+            return parse_positions([s.holdings.decode("iso-8859-1") for s in responses]) if responses else []
 
         with self._get_dialog() as dialog:
             hkwpd = self._find_highest_supported_command(HKWPD5, HKWPD6)

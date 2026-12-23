@@ -189,10 +189,33 @@ def test_seasonal_month_does_not_raise_the_typical_month(conn, seasonal_year):
 def test_yearly_contract_covers_the_seasonal_item(conn, seasonal_year):
     gift = category_id(conn, "gifts")
     decide(conn, {"category_id": gift, "month": 6, "amount_cents": -40000, "based_on": "2026-06"})
-    conn.execute("INSERT INTO recurring(name, account_id, category_id, amount_cents, interval, anchor_date, status, source, created_at) "
-                 "VALUES ('Abo', ?, ?, -30000, 'yearly', '2026-06-01', 'active', 'manual', 'x')", (seasonal_year, gift))
-    [item] = forecast.forecast(conn, 12, today=TODAY)["seasonal"]
-    assert (item["month"], item["amount_cents"]) == ("2027-06", -10000)
+    contract = conn.execute(
+        "INSERT INTO recurring(name, account_id, category_id, amount_cents, interval, anchor_date, status, source, created_at) "
+        "VALUES ('Abo', ?, ?, -30000, 'yearly', '2026-06-01', 'active', 'detected', 'y')", (seasonal_year, gift)).lastrowid
+    ingest.insert_transaction(conn, tx("2026-06-01", -300, "Abo"), seasonal_year, "manual", category_id=gift)
+    conn.execute("UPDATE transactions SET recurring_id = ? WHERE counterparty = 'Abo'", (contract,))
+
+    def planned():
+        return [(i["month"], i["amount_cents"]) for i in forecast.forecast(conn, 12, today=TODAY)["seasonal"]]
+
+    assert planned() == [("2027-06", -10000)]  # erst nach der Zustimmung erkannt, steckt also im saisonalen Betrag
+    conn.execute("UPDATE recurring SET created_at = 'a'")
+    assert planned() == [("2027-06", -40000)]  # war beim Vorschlag schon herausgerechnet und kommt hinzu
+
+
+def test_goal_ignores_contracts_without_an_account(conn):
+    """Eine Miete ohne eingetragenes Konto geht nicht vom Tagesgeld ab."""
+    make_account(conn)
+    saving = make_account(conn, "Tagesgeld", "savings", include_in_forecast=0)
+    today = date(2026, 12, 23)
+    for month in range(6):
+        ingest.insert_transaction(conn, tx(add_months_day(2026, 7 + month, 1), 300, "Sparen"), saving, "manual")
+    ledger.set_anchor(conn, saving, today, 1000_00, "manual")
+    conn.execute("INSERT INTO recurring(name, amount_cents, interval, anchor_date, status, source, created_at) "
+                 "VALUES ('Miete', -90000, 'monthly', '2026-12-01', 'active', 'manual', 'x')")
+    conn.execute("INSERT INTO goals(name, amount_cents, target_date, account_id, position, created_at) VALUES ('Rad', 160000, '2027-06-01', ?, 1, 'x')", (saving,))
+    result = goals.overview(conn, today)
+    assert result["accounts"][0]["monthly_cents"] > 0 and result["goals"][0]["status"] == "on_track"
 
 
 def test_seasonal_item_belongs_to_the_accounts_that_paid(conn, seasonal_year):
@@ -307,9 +330,40 @@ def test_debt_falls_with_the_plan(conn):
     assert (result["debt_cents"], result["estimated"]) == (-expected, True)
     points = reports.net_worth(conn, today - timedelta(days=65), today)["points"]
     assert (points[0]["balance_cents"], points[-1]["balance_cents"]) == (-100_000_00, expected)
-    # Liefert die Bank Umsätze zum Kreditkonto, zählen nur die.
-    ingest.insert_transaction(conn, tx((today - timedelta(days=3)).isoformat(), 100, "Rate"), account, "csv")
-    assert ledger.load_ledgers(conn)[account].balance(today) == -99_900_00
+    # Eine von Hand erfasste Sondertilgung kommt zum Plan hinzu.
+    ingest.insert_transaction(conn, tx((today - timedelta(days=64)).isoformat(), 1000, "Sondertilgung"), account, "manual")
+    with_extra = ledger.load_ledgers(conn)[account].balance(today)
+    assert expected + 1000_00 < with_extra < expected + 1020_00  # dazu etwas weniger Zinsen
+    # Sobald die Bank selbst Umsätze liefert, zählen nur noch die.
+    ingest.insert_transaction(conn, tx((today - timedelta(days=62)).isoformat(), 100, "Rate"), account, "csv")
+    entry = ledger.load_ledgers(conn)[account]
+    assert all(day <= (today - timedelta(days=62)).isoformat() for day, _ in entry.repayments)
+    assert entry.balance(today) == -100_000_00 + 1000_00 + 100_00 + sum(a for _, a in entry.repayments)
+
+
+def test_debt_between_two_confirmed_balances(conn):
+    """Zwischen zwei bestätigten Ständen sinkt die Schuld mit jeder Rate und springt nicht erst am Ende."""
+    account = make_account(conn, "Baukredit", "loan")
+    ledger.set_anchor(conn, account, "2026-01-15", -10_000_00, "manual")
+    ledger.set_anchor(conn, account, "2026-05-01", -9_000_01, "manual")
+    conn.execute("INSERT INTO loans(account_id, rate_millis, payment_cents, payment_day, created_at) VALUES (?, 0, 1, 1, 'x')", (account,))
+    entry = ledger.load_ledgers(conn)[account]
+    assert [entry.balance(d) for d in ("2026-01-15", "2026-02-01", "2026-04-30", "2026-05-01")] == [
+        -10_000_00, -9_750_01, -9_250_03, -9_000_01]
+
+
+def test_new_terms_keep_todays_debt(client):
+    account = client.post("/api/accounts", json={
+        "name": "Kredit", "type": "loan", "opening_balance_cents": -10000000,
+        "opening_date": (date.today() - timedelta(days=300)).isoformat()}).json()["id"]
+    url = f"/api/accounts/{account}/loan"
+    terms = {"rate_millis": 3450, "payment_cents": 100000, "payment_day": 1}
+    client.put(url, json=terms)
+    assert client.get(url).json()["debt_cents"] == 10000000  # im Formular so bestätigt
+    client.put(url, json={**terms, "rate_millis": 9000})
+    assert client.get(url).json()["debt_cents"] == 10000000
+    client.delete(url)
+    assert client.get(url).json()["debt_cents"] == 10000000
 
 
 def test_loan_through_the_api(client):
@@ -403,6 +457,17 @@ def test_running_year_is_compared_with_the_same_period(conn):
     assert (food["current_cents"], food["previous_cents"]) == (3000, 1100)
     full = reports.year_comparison(conn, 2025, None, TODAY)
     assert (full["from"], full["to"], full["partial"], full["previous_since"]) == ("2025-01-01", "2025-12-31", False, "2025-01-01")
+
+
+def test_comparison_warns_about_the_chosen_account(conn):
+    """Die Kreditkarte gibt es erst seit Oktober 2025, auch wenn das Girokonto viel weiter zurückreicht."""
+    giro, card = make_account(conn), make_account(conn, "Visa", "credit_card")
+    ingest.insert_transaction(conn, tx("2023-01-02", -10, "REWE"), giro, "manual")
+    ingest.insert_transaction(conn, tx("2025-10-05", -10, "REWE"), card, "manual")
+    assert reports.year_comparison(conn, 2026, None, TODAY)["previous_since"] is None
+    assert reports.year_comparison(conn, 2026, [giro], TODAY)["previous_since"] is None
+    chosen = reports.year_comparison(conn, 2026, [card], TODAY)
+    assert chosen["previous_since"] == "2025-10-05" and chosen["years"] == [2026, 2025, 2024, 2023]
 
 
 def test_comparison_keeps_direct_and_child_amounts(conn):

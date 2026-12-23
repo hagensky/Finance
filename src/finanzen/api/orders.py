@@ -123,5 +123,7 @@ def link(body: LinkIn, conn: Db) -> dict:
 
 @router.post("/ignore")
 def ignore(body: OrderIds, conn: Db) -> dict:
+    for order_id in body.order_ids:
+        require(conn, "orders", order_id, "Zahlung")
     orders.ignore(conn, body.order_ids)
     return {"ok": True}
