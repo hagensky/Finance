@@ -134,7 +134,6 @@ def test_leftovers_of_a_crash_do_not_matter(tmp_path):
 def test_port_in_use():
     with open_socket("127.0.0.1", 0) as taken:
         port = taken.getsockname()[1]
-        taken.listen()
         with pytest.raises(OSError):
             open_socket("127.0.0.1", port)
         with open_socket("127.0.0.1", port, attempts=5) as other:
@@ -361,6 +360,36 @@ def test_restore_waits_for_requests_and_holds_new_ones(client, vault, saved):
             done.set()
         assert set.union(*(p.result() for p in pages)) <= {200, 401}
     assert names(vault) == {"Umgezogen"}
+
+
+def test_nobody_gets_in_while_files_are_exchanged(client, vault, saved, monkeypatch):
+    """Zwischen dem Austausch von Datenbank und Schlüsseldatei passt beides nicht zusammen."""
+    seen = []
+
+    def visit():
+        with vault.session() as conn:
+            seen.append([a["name"] for a in conn.execute("SELECT name FROM accounts")])
+
+    visitor = threading.Thread(target=visit)
+
+    def between(_folder):
+        visitor.start()
+        time.sleep(0.2)
+        assert not seen and visitor.is_alive()
+
+    monkeypatch.setattr("finanzen.services.restore.sync_folder", between)
+    assert send(client, "/api/restore", saved, secret="altes-passwort").status_code == 200
+    visitor.join(5)
+    assert seen == [["Umgezogen"]]
+
+
+def test_old_logins_in_a_backup_are_void(client):
+    name = client.post("/api/backups", json={}).json()["name"]
+    cookies = dict(client.cookies)
+    assert send(client, "/api/restore", name=name, secret=PASSWORD).status_code == 200
+    client.cookies.clear()
+    client.cookies.update(cookies)
+    assert not client.get("/api/session").json()["authenticated"]
 
 
 def test_replacing_gives_up_while_someone_is_working(vault):

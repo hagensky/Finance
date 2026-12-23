@@ -113,6 +113,7 @@ def open_socket(host: str, port: int, attempts: int = 1) -> socket.socket:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR, 1)
         try:
             sock.bind((host, candidate))
+            sock.listen(128)  # Erst damit gehört der Port unter Linux wirklich uns.
             return sock
         except OSError:
             sock.close()

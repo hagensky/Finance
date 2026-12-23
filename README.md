@@ -4,23 +4,18 @@ Private Finanzverwaltung für den eigenen Rechner: Umsätze aus mehreren Konten 
 
 ![Übersicht mit erfundenen Daten](docs/uebersicht.png)
 
-## Ausprobieren
+## Installieren
 
-Einzige Voraussetzung ist [uv](https://docs.astral.sh/uv/getting-started/installation/). Es holt Python und alle Bibliotheken von selbst.
+**Windows:** [Finanzen-Setup.exe](https://github.com/hagensky/Finance/releases/latest) herunterladen, doppelklicken, fertig. Die [Anleitung](docs/installation.md) führt Schritt für Schritt durch, auch durch die Warnung, die Windows dabei zeigt.
 
-```bash
-uv run finanzen --demo
-```
-
-Der Demo-Modus zeigt erfundene Konten und eine simulierte Bank. Er braucht kein Passwort, läuft in einem temporären Verzeichnis und berührt keine echten Daten.
-
-## Loslegen
+**Linux und macOS:** Für diese Systeme gibt es kein Installationsprogramm. Einzige Voraussetzung ist [uv](https://docs.astral.sh/uv/getting-started/installation/), es holt Python und alle Bibliotheken von selbst:
 
 ```bash
-uv run finanzen
+uv run finanzen          # oder start.sh
+uv run finanzen --demo   # erfundene Konten, simulierte Bank, kein Passwort
 ```
 
-Der Browser öffnet sich unter <http://localhost:8765>. Alternativ `start.sh` (Linux, macOS) oder `start.bat` (Windows) aufrufen.
+## Die ersten Schritte
 
 1. **Passwort festlegen.** Es verschlüsselt deine Daten und hat nichts mit dem Online-Banking zu tun. Danach erscheint ein Wiederherstellungsschlüssel. Bewahre ihn getrennt vom Rechner auf.
 2. **Umsätze hereinholen.** Am schnellsten geht der Datei-Import: bei der DKB die Umsatzliste als CSV herunterladen und auf die Seite „Datei-Import“ ziehen.
@@ -60,8 +55,8 @@ Außerhalb dieses Ordners, damit sie nie versehentlich ins Repository geraten:
 | macOS | `~/Library/Application Support/Finanzen` |
 | Windows | `%APPDATA%\Finanzen` |
 
-- Vor jedem Import und Abruf entsteht eine Sicherung unter `backups/`, die letzten 20 bleiben erhalten. Von Hand: `uv run finanzen sicherung`.
-- **Wiederherstellen:** Anwendung beenden, dann `uv run finanzen wiederherstellen`. Es erscheint eine Auswahl der vorhandenen Sicherungen. Für eine Datei von einem anderen Laufwerk ihren Pfad anhängen. Gebraucht wird das Passwort vom Zeitpunkt der Sicherung oder der Wiederherstellungsschlüssel. Der bisherige Stand wird vorher selbst gesichert.
+- Vor jedem Import und Abruf entsteht eine Sicherung unter `backups/`, die letzten 20 bleiben erhalten. Von Hand geht es unter „Einstellungen“.
+- **Wiederherstellen:** unter „Einstellungen“ bei „Sicherungen“, aus der Liste oder aus einer Datei. Auf einem neuen Rechner gleich beim ersten Start über „Ich habe schon eine Sicherung“. Gebraucht wird das Passwort vom Zeitpunkt der Sicherung oder der Wiederherstellungsschlüssel. Der bisherige Stand wird vorher selbst gesichert.
 
 ## Verschlüsselung
 
@@ -91,4 +86,4 @@ uv run pytest -n auto
 uv run ruff check src tests
 ```
 
-Python mit FastAPI und SQLite (SQLCipher), Oberfläche mit Preact ohne Build-Schritt. Aufbau und Regeln stehen in [CLAUDE.md](CLAUDE.md).
+Python mit FastAPI und SQLite (SQLCipher), Oberfläche mit Preact ohne Build-Schritt. Das Installationsprogramm entsteht auf GitHub aus `packaging/`: Version in `pyproject.toml` und `src/finanzen/__init__.py` erhöhen, dann einen Tag `v…` mit derselben Nummer setzen. Aufbau und Regeln stehen in [CLAUDE.md](CLAUDE.md).

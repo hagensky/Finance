@@ -27,6 +27,8 @@ uv run ruff check src tests
 - `src/finanzen/banking/`: FinTS-Abruf. `fints_connector.py` sendet nur Segmente aus `_READ_ONLY_SEGMENTS`; Überweisungen bleiben gesperrt.
 - `src/finanzen/services/`: Fachlogik ohne HTTP (Kontostände, Dubletten, Kategorien, Umbuchungen, Verträge, Forecast)
 - `src/finanzen/api/`: dünne HTTP-Schicht
+- `src/finanzen/desktop.py`: Start per Doppelklick ohne Konsole. `instance.py` sorgt für höchstens eine laufende Anwendung je Datenverzeichnis, `server.py` für Bereitschaft und Beenden.
+- `packaging/`: Installationsprogramm für Windows (PyInstaller, Inno Setup). `.github/workflows/windows.yml` baut es und spielt es mit `pruefen.py` auf echtem Windows durch.
 - `src/finanzen/static/`: Oberfläche ohne Build-Schritt (Preact + htm als eine mitgelieferte Datei)
 
 ## Regeln im Code
@@ -39,4 +41,5 @@ uv run ruff check src tests
 - Schemaänderungen als neue Migration in `db.py`, vorhandene Migrationen nicht ändern.
 - Keine Inline-Skripte und keine fremden Server im Frontend, die CSP blockiert beides. Texte aus Umsätzen nie als HTML einsetzen.
 - Diagrammfarben aus `app.css` verwenden. Einnahmen Blau, Ausgaben Orange, eine Achse, immer mit Tabellenansicht.
+- Benutzer haben keine Kommandozeile: Alles muss über die Oberfläche gehen, Hinweise dürfen nicht auf Befehle verweisen.
 - Oberfläche, Fehlermeldungen und Doku auf Deutsch.

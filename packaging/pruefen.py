@@ -40,6 +40,8 @@ class Check:
     def __init__(self, program: Path | None, setup: Path | None, pictures: Path) -> None:
         self.setup, self.pictures = setup, pictures
         self.program = program or Path(os.environ["LOCALAPPDATA"], "Programs", "Finanzen", "Finanzen.exe")
+        if setup and self.program.exists():
+            raise SystemExit("Finanzen ist hier schon installiert. Die Prüfung würde es am Ende entfernen.")
         self.data = Path(tempfile.mkdtemp(prefix="finanzen-pruefen-")) / "Daten mit Ümlaut"
         os.environ["FINANZEN_DATA_DIR"] = str(self.data)  # erben Installationsprogramm und Programm
         self.count = 0
@@ -94,12 +96,61 @@ class Check:
         window = Desktop(backend="win32").window(title_re="Setup - Finanzen.*", class_name="TWizardForm")
         window.wait("visible enabled ready", timeout=60)
         self.picture("setup-anfang")
-        window.child_window(title_re="&?(Weiter|Installieren).*", class_name="TNewButton").click()
+        self.show("Installation, erste Seite", window)
+        window.child_window(title_re="&?Installieren", class_name="TNewButton").click()
         finish = window.child_window(title_re="&?Fertigstellen", class_name="TNewButton")
         finish.wait("visible enabled ready", timeout=180)
         self.picture("setup-fertig")
+        self.show("Installation, letzte Seite", window)
         finish.click()
         self.done("von Hand installiert")
+
+    def show(self, what: str, window) -> str:
+        texts = [t.strip() for t in window.wrapper_object().children_texts() if t.strip()]
+        print(f"    {what}: {' | '.join(texts)}", flush=True)
+        return " ".join(texts)
+
+    def browser_opened(self) -> bool:
+        from pywinauto import Desktop
+
+        titles = [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True)]
+        return any("Finanzen" in t and "Edge" in t for t in titles)
+
+    def dialogs(self, answers: tuple[str, ...], finished) -> str:
+        """Meldungen wegklicken, bis `finished` zutrifft und keine mehr kommt. Liefert ihre Texte."""
+        from pywinauto import Desktop
+
+        texts, quiet_since, deadline = [], time.monotonic(), time.monotonic() + 90
+        while time.monotonic() - quiet_since < 4 or not finished():
+            if time.monotonic() > deadline:
+                raise SystemExit(f"FEHLER: Meldungen nehmen kein Ende: {texts}")
+            for window in Desktop(backend="win32").windows(class_name="#32770", visible_only=True):
+                for button in window.children(class_name="Button"):
+                    if button.window_text().strip("&") in answers and "Finanzen" in window.window_text():
+                        self.picture("meldung")
+                        texts.append(" ".join(window.children_texts()))
+                        print(f"    Meldung: {window.window_text()} | {texts[-1]}", flush=True)
+                        button.click()
+                        quiet_since = time.monotonic()
+                        break
+            time.sleep(0.3)
+        return " ".join(texts)
+
+    def start_problem(self) -> None:
+        """Ohne Konsole muss ein Startfehler als Fenster erscheinen."""
+        broken = self.data.parent / "ist-eine-datei"
+        broken.touch()
+        process = subprocess.Popen([self.program, "--kein-browser"], env={**os.environ, "FINANZEN_DATA_DIR": str(broken)})  # noqa: S603
+        assert "konnte nicht gestartet werden" in self.dialogs(("OK",), lambda: process.poll() is not None)
+        self.done("Startfehler wird angezeigt")
+
+    def uninstall_by_hand(self) -> None:
+        normal = Path(os.environ["APPDATA"], "Finanzen")
+        if os.environ.get("CI"):
+            normal.mkdir(exist_ok=True)  # nur auf Wegwerf-Rechnern: löst den Hinweis auf die verbliebenen Daten aus
+        subprocess.Popen([self.program.parent / "unins000.exe"])  # noqa: S603
+        texts = self.dialogs(("Ja", "OK"), lambda: not self.program.exists())
+        assert str(normal) in texts or not normal.exists()
 
     def run_silently(self, program: Path) -> None:
         subprocess.run([program, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=300)  # noqa: S603
@@ -180,8 +231,9 @@ class Check:
         if self.setup:
             self.install_by_hand()
             url = wait_for(self.url, 60, "Programm startet nach der Installation nicht")
-            time.sleep(8)
-            self.picture("browser-nach-installation")  # hat sich von selbst geöffnet
+            wait_for(self.browser_opened, 40, "Browser öffnet sich nicht")
+            self.picture("browser-nach-installation")
+            self.done("Browser hat sich von selbst geöffnet")
             assert len(self.shortcuts()) == 3, self.shortcuts()
         else:
             url = self.start_and_wait()
@@ -205,8 +257,9 @@ class Check:
         demo.wait()
         self.done("Demo startet")
         if self.setup:
+            self.start_problem()
             self.start_and_wait()
-            self.run_silently(self.program.parent / "unins000.exe")
+            self.uninstall_by_hand()
             wait_for(lambda: not self.program.exists() and not self.shortcuts(), 30, "Reste nach der Deinstallation")
             assert self.ended() and (self.data / "finanzen.db").exists()
             self.done("deinstalliert, Daten sind noch da")

@@ -24,8 +24,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen --python 3.13 --group packaging
+      - name: Version prüfen
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(uv run --no-sync python -c 'import finanzen; print(finanzen.__version__)')"
       - name: Tests
-        run: uv run --no-sync pytest -n auto
+        run: uv run --no-sync pytest -n auto --durations=8
       - name: Programm und Installationsprogramm bauen
         shell: bash
         run: |
@@ -46,3 +50,21 @@ jobs:
           name: Finanzen-Setup
           path: dist/Finanzen-Setup.exe
           retention-days: 30
+
+  veroeffentlichen:
+    if: github.ref_type == 'tag'
+    needs: bauen
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" --name Finanzen-Setup
+      - run: >
+          gh release create "$GITHUB_REF_NAME" Finanzen-Setup.exe --verify-tag --title "Finanzen ${GITHUB_REF_NAME#v}"
+          --notes "**Finanzen-Setup.exe** herunterladen und öffnen. Schritt für Schritt:
+          [Anleitung](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/installation.md)"

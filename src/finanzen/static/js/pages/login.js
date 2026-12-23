@@ -105,7 +105,7 @@ function SignIn({ encrypts, onDone, onForgotten, onQuit }) {
     <${Field} label="Passwort"><input type="password" autofocus required autocomplete="current-password" ...${field("password")} /><//>
     <${FormError} error=${error} />
     <button class="primary" disabled=${busy}>${busy ? (encrypts ? "Daten werden verschlüsselt …" : "Einen Moment …") : "Anmelden"}</button>
-    ${encrypts ? html`<p class="hint">Passwort vergessen? Im Programmordner lässt es sich jetzt noch mit „uv run finanzen passwort“ neu setzen.</p>`
+    ${encrypts ? html`<p class="hint">Passwort vergessen? Im Programmordner lässt es sich jetzt noch mit „uv run finanzen passwort“ neu setzen.</p><${QuitButton} onQuit=${onQuit} />`
       : html`<div class="row login-links"><button type="button" class="quiet" onClick=${onForgotten}>Passwort vergessen?</button><${QuitButton} onQuit=${onQuit} /></div>`}
   <//>`;
 }

@@ -134,7 +134,7 @@ class Vault:
     def replacing(self) -> Iterator[None]:
         """Alleiniger Zugriff, um die Dateien auszutauschen. Danach ist die Datenbank gesperrt."""
         with self._lock, self._gate.exclusive(timeout=10):
-            self._opened, self._mismatch = None, False
+            self._opened = None
             yield
 
     # --- Anlegen und entsperren ------------------------------------------------------------------

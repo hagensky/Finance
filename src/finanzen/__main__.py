@@ -8,7 +8,7 @@ import os
 import tempfile
 import webbrowser
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from . import __version__
@@ -159,7 +159,8 @@ def _start(config: Config, open_browser: bool) -> None:
             if open_browser and is_loopback(config.host) and not os.environ.get("CI"):
                 webbrowser.open(url)
 
-        Server(app, ready).run(sockets=[sock])
+        with suppress(KeyboardInterrupt):  # Strg+C ist hier der normale Weg hinaus
+            Server(app, ready).run(sockets=[sock])
 
 
 if __name__ == "__main__":
