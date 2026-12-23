@@ -86,4 +86,4 @@ uv run pytest -n auto
 uv run ruff check src tests
 ```
 
-Python mit FastAPI und SQLite (SQLCipher), Oberfläche mit Preact ohne Build-Schritt. Das Installationsprogramm entsteht auf GitHub aus `packaging/`: Version in `pyproject.toml` und `src/finanzen/__init__.py` erhöhen, dann einen Tag `v…` mit derselben Nummer setzen. Aufbau und Regeln stehen in [CLAUDE.md](CLAUDE.md).
+Python mit FastAPI und SQLite (SQLCipher), Oberfläche mit Preact ohne Build-Schritt. Das Installationsprogramm entsteht auf GitHub aus `packaging/`: Version in `pyproject.toml` und `src/finanzen/__init__.py` erhöhen, dann auf GitHub unter „Releases“ eine Veröffentlichung mit dem Tag `v…` und derselben Nummer anlegen. Das Installationsprogramm hängt sich nach etwa fünf Minuten von selbst an. Aufbau und Regeln stehen in [CLAUDE.md](CLAUDE.md).

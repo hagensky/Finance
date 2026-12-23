@@ -64,7 +64,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - run: gh run download "$GITHUB_RUN_ID" --name Finanzen-Setup
-      - run: >
-          gh release create "$GITHUB_REF_NAME" Finanzen-Setup.exe --verify-tag --title "Finanzen ${GITHUB_REF_NAME#v}"
-          --notes "**Finanzen-Setup.exe** herunterladen und öffnen. Schritt für Schritt:
-          [Anleitung](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/installation.md)"
+      - name: Installationsprogramm anhängen
+        # Die Veröffentlichung gibt es meist schon: Auf der GitHub-Seite angelegt, entsteht der Tag erst mit ihr.
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Finanzen ${GITHUB_REF_NAME#v}" --notes "**Finanzen-Setup.exe** herunterladen und öffnen. Schritt für Schritt: [Anleitung](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/installation.md)"
+          fi
+          gh release upload "$GITHUB_REF_NAME" Finanzen-Setup.exe --clobber
