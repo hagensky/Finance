@@ -19,7 +19,7 @@ uv run finanzen --demo   # erfundene Konten, simulierte Bank, kein Passwort
 
 1. **Passwort festlegen.** Es verschlüsselt deine Daten und hat nichts mit dem Online-Banking zu tun. Danach erscheint ein Wiederherstellungsschlüssel. Bewahre ihn getrennt vom Rechner auf.
 2. **Umsätze hereinholen.** Am schnellsten geht der Datei-Import: bei der DKB die Umsatzliste als CSV herunterladen und auf die Seite „Datei-Import“ ziehen.
-3. **Bank verbinden.** Der direkte Abruf braucht einmalig eine kostenlose Registrierungsnummer, die bis zu zwei Wochen dauern kann. Am besten gleich beantragen: [Anleitung](docs/bank-anbindung.md).
+3. **Bank verbinden.** Der direkte Abruf braucht einmalig eine kostenlose Registrierungsnummer, die meist nach 10 bis 15 Werktagen kommt. Am besten gleich beantragen: [Anleitung](docs/bank-anbindung.md).
 
 ## Was die Anwendung kann
 

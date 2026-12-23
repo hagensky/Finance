@@ -50,7 +50,7 @@ function ProductId({ value, onSaved }) {
   return html`<section class="card stack"><h2>${value ? "FinTS-Registrierungsnummer ändern" : "Einmalig: FinTS-Registrierungsnummer (Produkt-ID) eintragen"}</h2>
     <p class="muted">Deutsche Banken verlangen, dass sich jedes Programm mit einer Nummer der Deutschen Kreditwirtschaft ausweist. Du beantragst sie kostenlos auf deinen Namen. Bis sie da ist, kannst du mit dem <a href=${link("import")}>Datei-Import</a> arbeiten.</p>
     <ol class="steps"><li>Auf <a href="https://www.fints.org/de/hersteller/produktregistrierung" target="_blank" rel="noreferrer">fints.org</a> das Formular zur Produktregistrierung herunterladen.</li>
-      <li>Ausfüllen (Produktname frei wählbar, z. B. „Finanzen privat“) und an die dort genannte Adresse mailen.</li><li>Die Nummer aus der Antwort hier eintragen. Das kann bis zu zwei Wochen dauern.</li></ol>
+      <li>Ausfüllen (Produktname frei wählbar, z. B. „Finanzen privat“) und so abschicken, wie es im Formular steht. Das Feld für die Registrierungsnummer bleibt leer.</li><li>Die Nummer aus der Antwort hier eintragen. Sie kommt meist nach 10 bis 15 Werktagen.</li></ol>
     <form class="row" onSubmit=${submit}><input style="width:320px" aria-label="Registrierungsnummer" placeholder="Registrierungsnummer" autocomplete="off" spellcheck="false" ...${field("id")} />
       <button class="primary" disabled=${busy || !values.id.trim()}>Speichern</button>${value && html`<button type="button" onClick=${() => setEditing(false)}>Abbrechen</button>`}</form>
     <${FormError} error=${error} /></section>`;

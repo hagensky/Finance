@@ -6,11 +6,11 @@ Der Abruf nutzt FinTS, die offene Schnittstelle deutscher Banken. Die Verbindung
 
 ## 1. Registrierungsnummer beantragen (einmalig)
 
-Banken verlangen, dass sich jedes FinTS-Programm mit einer Nummer der Deutschen Kreditwirtschaft ausweist, auch „Produkt-ID“ genannt.
+Banken verlangen, dass sich jedes FinTS-Programm mit einer Nummer ausweist, auch „Produkt-ID“ genannt. Sie kommt nicht von der DKB, sondern von der Deutschen Kreditwirtschaft, dem Zusammenschluss der Bankenverbände, und gilt für alle Banken.
 
 1. Auf [fints.org](https://www.fints.org/de/hersteller/produktregistrierung) das Formular zur Produktregistrierung herunterladen.
-2. Ausfüllen und an die dort genannte Adresse schicken. Der Produktname ist frei wählbar, zum Beispiel „Finanzen privat“. Die Registrierung ist kostenlos.
-3. Die Nummer kommt per E-Mail, das kann bis zu zwei Wochen dauern. In der Anwendung unter „Bankverbindung“ eintragen.
+2. Ausfüllen und so abschicken, wie es im Formular steht. Der Produktname ist frei wählbar, zum Beispiel „Finanzen privat“. Als Hersteller trägst du dich selbst ein. Das Feld für die Registrierungsnummer bleibt leer, sie wird ja erst vergeben. Die Registrierung ist kostenlos.
+3. Die Nummer kommt in der Regel 10 bis 15 Werktage nach Eingang. In der Anwendung unter „Bankverbindung“ eintragen.
 
 Bis dahin funktioniert der Datei-Import. Später abgerufene Umsätze werden mit den importierten abgeglichen.
 
