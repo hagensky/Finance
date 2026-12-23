@@ -1,13 +1,13 @@
-name: Programme für Windows und Mac
+name: Installationsprogramm für Windows
 
-# Läuft nur, wenn sich am Bau der Programme etwas ändert, bei einer neuen Version (v…) oder von Hand.
-# Mac-Rechner zählen bei privaten Repositorys zehnfach auf das Freikontingent.
+# Läuft nur, wenn sich am Bau etwas ändert, bei einer neuen Version (v…) oder von Hand.
+# Windows-Rechner zählen bei privaten Repositorys doppelt auf das Freikontingent.
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
     branches: ["claude/**"]
-    paths: ["packaging/**", ".github/workflows/programme.yml"]
+    paths: ["packaging/**", ".github/workflows/windows.yml"]
 
 permissions:
   contents: read
@@ -18,14 +18,7 @@ concurrency:
 
 jobs:
   bauen:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Windows, os: windows-2025 }
-          - { name: Mac-Apple-Chip, os: macos-15 }
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
