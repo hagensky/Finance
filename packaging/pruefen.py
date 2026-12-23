@@ -153,7 +153,7 @@ class Check:
         if os.environ.get("CI"):
             normal.mkdir(exist_ok=True)  # nur auf Wegwerf-Rechnern: löst den Hinweis auf die verbliebenen Daten aus
         subprocess.Popen([self.program.parent / "unins000.exe"])  # noqa: S603
-        texts = self.dialogs(("Ja", "OK"), lambda: not self.program.exists())
+        texts = self.dialogs(("Ja", "Yes", "OK"), lambda: not self.program.exists())
         assert str(normal) in texts or not normal.exists()
 
     def run_silently(self, program: Path) -> None:
