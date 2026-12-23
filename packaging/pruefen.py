@@ -111,12 +111,14 @@ class Check:
         return " ".join(texts)
 
     def window_titles(self) -> list[str]:
-        from pywinauto import Desktop
+        import win32gui
 
-        return [w.window_text() for w in Desktop(backend="win32").windows(visible_only=True) if w.window_text()]
+        found = []
+        win32gui.EnumWindows(lambda handle, _: found.append((win32gui.GetClassName(handle), win32gui.GetWindowText(handle))), None)
+        return [title for kind, title in found if title and ("Chrome_Widget" in kind or "Mozilla" in kind)]
 
     def browser_opened(self) -> bool:
-        return any("Finanzen" in t and any(b in t for b in ("Edge", "Chrome", "Firefox")) for t in self.window_titles())
+        return any("Finanzen" in title for title in self.window_titles())
 
     def dialogs(self, answers: tuple[str, ...], finished) -> str:
         """Meldungen wegklicken, bis `finished` zutrifft und keine mehr kommt. Liefert ihre Texte."""
@@ -240,7 +242,7 @@ class Check:
             try:
                 wait_for(self.browser_opened, 40, "Browser öffnet sich nicht")
             finally:
-                print(f"    Fenster: {self.window_titles()}", flush=True)
+                print(f"    Browserfenster: {self.window_titles()}", flush=True)
             self.picture("browser-nach-installation")
             self.done("Browser hat sich von selbst geöffnet")
             assert len(self.shortcuts()) == 3, self.shortcuts()

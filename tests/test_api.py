@@ -96,6 +96,12 @@ def test_reports_see_one_state_while_others_save(client, vault, monkeypatch):
     assert [a["name"] for a in client.get("/api/accounts").json()] == ["Erstes", "Zweites"]
 
 
+def test_browser_does_not_offer_translation(client):
+    """Es würde den Seiteninhalt an fremde Server schicken."""
+    page = client.get("/").text
+    assert 'translate="no"' in page and '<meta name="google" content="notranslate" />' in page
+
+
 def test_database_file_is_private(client, config):
     assert is_private(config.db_path)
     assert is_private(config.data_dir)
