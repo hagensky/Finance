@@ -63,6 +63,10 @@ def report_pace(conn: Db, accounts: Accounts) -> dict:
     return reports.month_pace(conn, date.today(), accounts)
 
 
+def _day_after(day: str | None) -> str:
+    return (date.fromisoformat(day) + timedelta(days=1)).isoformat() if day else ""
+
+
 @router.get("/dashboard")
 def dashboard(conn: Db) -> dict:
     """Zeitraumunabhängiger Teil der Übersicht: Konten, nächste Buchungen, Hinweise."""
@@ -91,10 +95,10 @@ def dashboard(conn: Db) -> dict:
         "suggested_count": sum(c["status"] == "suggested" for c in contracts),
         "price_changes": [
             {"name": c["name"], "recurring_id": c["id"], **c["price_change"]} for c in contracts
-            if c["price_change"] and c["price_change"]["date"] >= recent],
+            if c["price_change"] and c["price_change"]["date"] >= max(recent, _day_after(c["seen_price_change"]))],
         "cancel_reminders": [
             {"name": c["name"], "recurring_id": c["id"], "cancel_by": c["cancel_by"]} for c in contracts
-            if c["cancel_by"] and today.isoformat() <= c["cancel_by"] <= (today + timedelta(days=45)).isoformat()],
+            if c["cancel_by"] and c["cancel_by"] != c["seen_cancel_by"] and today.isoformat() <= c["cancel_by"] <= (today + timedelta(days=45)).isoformat()],
         "gaps": [{"account": a["name"], "account_id": a["id"], **g} for a in accounts for g in a["gaps"]],
     }
 
@@ -198,6 +202,19 @@ def update_recurring(contract_id: int, body: RecurringPatch, conn: Db) -> dict:
         values["ended_on"] = date.today().isoformat() if values["status"] == "ended" else None
     update_row(conn, "recurring", contract_id, values)
     recurring.refresh(conn)
+    return {"ok": True}
+
+
+class HintSeen(BaseModel):
+    hint: Literal["price_change", "cancel_by"]
+    date: date
+
+
+@router.post("/recurring/{contract_id}/seen")
+def hide_hint(contract_id: int, body: HintSeen, conn: Db) -> dict:
+    """Hinweis auf der Übersicht ausblenden, bis sich der Betrag oder die Frist wieder ändert."""
+    require(conn, "recurring", contract_id, "Vertrag")
+    update_row(conn, "recurring", contract_id, {f"seen_{body.hint}": body.date.isoformat()})
     return {"ok": True}
 
 

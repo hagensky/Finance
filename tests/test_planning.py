@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from conftest import category_id, make_account, statement, tx
@@ -328,3 +328,40 @@ def test_average_ignores_a_partial_first_month(conn):
     group = category_id(conn, "groceries_group")
     assert reports.category_averages(conn, TODAY) == {"months": 1, "categories": {category_id(conn, "groceries"): 10_000, group: 10_000}}
     assert reports.category_averages(conn, date(2026, 10, 30)) == {"months": 0, "categories": {}}
+
+
+def test_hints_about_contracts_can_be_hidden(client, vault):
+    """Ausgeblendet bleibt nur, was zu sehen war. Die nächste Preisänderung oder Frist erscheint wieder."""
+    today = date.today()
+
+    def day(months: int) -> str:
+        return add_months(today.replace(day=1), months, 1).isoformat()
+
+    with vault.session() as conn:
+        account = make_account(conn)
+        payments = [tx(day(-i), -12.99 if i else -14.99, "Netflix", creditor_id="NL1", mandate_ref="1") for i in range(10)]
+        ingest.ingest(conn, account, statement(*payments), "csv", "t")
+        recurring.refresh(conn)
+
+    def hints() -> tuple[list, list]:
+        board = client.get("/api/dashboard").json()
+        return [(p["date"], p["to_cents"]) for p in board["price_changes"]], [c["cancel_by"] for c in board["cancel_reminders"]]
+
+    contract = client.get("/api/recurring").json()[0]["id"]
+    seen = f"/api/recurring/{contract}/seen"
+    soon, later = ((today + timedelta(days=d)).isoformat() for d in (10, 20))
+    client.patch(f"/api/recurring/{contract}", json={"cancel_by": soon})
+    assert hints() == ([(day(0), -1499)], [soon])
+
+    assert client.post(seen, json={"hint": "price_change", "date": day(0)}).status_code == 200
+    assert hints() == ([], [soon])
+    assert client.post(seen, json={"hint": "cancel_by", "date": soon}).status_code == 200
+    client.post("/api/recurring/refresh")
+    assert hints() == ([], [])
+    assert client.get("/api/recurring").json()[0]["price_change"]["to_cents"] == -1499  # beim Vertrag steht es weiter
+
+    client.patch(f"/api/recurring/{contract}", json={"cancel_by": later})
+    client.post(seen, json={"hint": "price_change", "date": day(-1)})  # nur eine ältere Änderung gesehen
+    assert hints() == ([(day(0), -1499)], [later])
+    assert client.post("/api/recurring/999/seen", json={"hint": "cancel_by", "date": soon}).status_code == 404
+    assert client.post(seen, json={"hint": "name", "date": soon}).status_code == 422

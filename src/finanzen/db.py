@@ -450,6 +450,11 @@ MIGRATIONS: list[str] = [
     DROP TABLE seasonal_items;
     ALTER TABLE seasonal_new RENAME TO seasonal_items;
     """,
+    # 7 – Hinweise zu Verträgen auf der Übersicht ausblenden. Gemerkt wird das Datum, damit die nächste Änderung wieder erscheint.
+    """
+    ALTER TABLE recurring ADD COLUMN seen_price_change TEXT;
+    ALTER TABLE recurring ADD COLUMN seen_cancel_by TEXT;
+    """,
 ]
 
 

@@ -1,5 +1,6 @@
 import { BarList, ChartCard, ColumnChart, EXPENSE, INCOME, LineChart, Meter } from "../charts.js";
-import { AccountFilter, DemoButton, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, resolvePeriod, useStore } from "../components.js";
+import { api } from "../api.js";
+import { AccountFilter, DemoButton, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, resolvePeriod, toast, useStore } from "../components.js";
 import {
   accountLink, count, dateDe, dateShort, eur, eur0, go, html, link, monthEnd, monthLong, monthName, percent, query, replaceRoute, signed,
   today, useApi, weekday,
@@ -9,13 +10,13 @@ import { contractName } from "./contracts.js";
 import { GoalLine } from "./goals.js";
 
 export function Dashboard({ params }) {
-  const { data: board, error } = useApi("/dashboard");
+  const { data: board, error, reload } = useApi("/dashboard");
   const { session } = useStore();
   if (error) return html`<${Notice} kind="error">${error}<//>`;
   if (!board) return html`<${Spinner} />`;
   if (!board.accounts.length) return html`<${Welcome} session=${session} />`;
   return html`<${PageHead} title="Übersicht"><a class="button" href=${link("bank")}><${Icon} name="bank" />Umsätze abrufen</a><//>
-    <${Notices} board=${board} />
+    <${Notices} board=${board} reload=${reload} />
     <div class="grid">
       <${NetWorthCard} board=${board} />
       <${PaceCard} />
@@ -37,16 +38,18 @@ const Welcome = ({ session }) => html`<${PageHead} title="Willkommen" text="Noch
   </div>
   ${session.demo_offered && html`<section class="card demo-offer"><div><h2>Erst einmal nur umsehen?</h2><p class="muted">In der Demo sind Konten, Umsätze und eine simulierte Bank schon eingerichtet. Deine eigenen Daten bleiben davon getrennt.</p></div><${DemoButton} session=${session} /></section>`}`;
 
-function Notices({ board }) {
+function Notices({ board, reload }) {
+  const contract = (id) => [link("vertraege", { id }), "Zum Vertrag"];
+  const hide = (id, hint, date) => () => api(`/recurring/${id}/seen`, { body: { hint, date } }).then(reload, (e) => toast(e.message, { kind: "error" }));
   const items = [
     ...board.gaps.map((g) => ["warning", html`<strong>${g.account}:</strong> Zwischen ${dateDe(g.from)} und ${dateDe(g.to)} fehlen Umsätze über ${eur(g.difference_cents)}.`, link("konten"), "Konto ansehen"]),
-    ...board.price_changes.map((p) => ["info", html`<strong>${p.name}</strong> kostet seit ${dateDe(p.date)} ${eur(Math.abs(p.to_cents))} statt ${eur(Math.abs(p.from_cents))}.`, link("vertraege"), "Zum Vertrag"]),
-    ...board.cancel_reminders.map((c) => ["warning", html`<strong>${c.name}:</strong> Kündigungsfrist endet am ${dateDe(c.cancel_by)}.`, link("vertraege"), "Zum Vertrag"]),
+    ...board.price_changes.map((p) => ["info", html`<strong>${p.name}</strong> ${p.to_cents > 0 ? "bringt" : "kostet"} seit ${dateDe(p.date)} ${eur(Math.abs(p.to_cents))} statt ${eur(Math.abs(p.from_cents))}.`, ...contract(p.recurring_id), hide(p.recurring_id, "price_change", p.date)]),
+    ...board.cancel_reminders.map((c) => ["warning", html`<strong>${c.name}:</strong> Kündigungsfrist endet am ${dateDe(c.cancel_by)}.`, ...contract(c.recurring_id), hide(c.recurring_id, "cancel_by", c.cancel_by)]),
     ...(board.uncategorized_count ? [["info", `${count(board.uncategorized_count, "Umsatz hat", "Umsätze haben")} noch keine Kategorie.`, link("umsaetze", { category: "none", period: "all" }), "Zuordnen"]] : []),
     ...(board.suggested_count ? [["info", `${count(board.suggested_count, "regelmäßige Zahlung", "regelmäßige Zahlungen")} neu erkannt.`, link("vertraege"), "Prüfen"]] : []),
   ];
-  return items.length > 0 && html`<div class="stack" style="gap:8px">${items.map(([kind, text, href, action], i) => html`
-    <${Notice} key=${i} kind=${kind} action=${html`<a href=${href}>${action}</a>`}>${text}<//>`)}</div>`;
+  return items.length > 0 && html`<div class="stack" style="gap:8px">${items.map(([kind, text, href, action, onHide], i) => html`
+    <${Notice} key=${i} kind=${kind} action=${html`<a href=${href}>${action}</a>${onHide && html`<button class="quiet icon-only small" aria-label="Hinweis ausblenden" title="Ausblenden" onClick=${onHide}><${Icon} name="close" /></button>`}`}>${text}<//>`)}</div>`;
 }
 
 /** Kurzübersicht der Sparziele, nur wenn es welche gibt. */

@@ -1,12 +1,15 @@
 import { api } from "../api.js";
 import { AccountSelect, CategorySelect, Field, FormError, Icon, Modal, Notice, PageHead, SignedMoneyInput, Spinner, Stat, confirmAction, toast } from "../components.js";
-import { INTERVALS, addDays, count, dateDe, eur, eur0, html, link, signed, today, useApi, useForm, useState, useSubmit } from "../util.js";
+import { INTERVALS, addDays, count, dateDe, eur, eur0, html, link, replaceRoute, signed, today, useApi, useForm, useState, useSubmit } from "../util.js";
 
-export function Contracts() {
+export function Contracts({ params }) {
   const { data, error, loading, reload } = useApi("/recurring");
-  const [editing, setEditing] = useState(null);
+  const [chosen, setEditing] = useState(null);
   if (error) return html`<${Notice} kind="error">${error}<//>`;
   if (!data) return html`<${Spinner} />`;
+  // Von der Übersicht aus öffnet sich gleich der gemeinte Vertrag.
+  const editing = chosen || (params.id && data.find((c) => String(c.id) === params.id));
+  const close = () => { setEditing(null); if (params.id) replaceRoute("vertraege", {}); };
   // Eine Umbuchung zwischen eigenen Konten erscheint nur einmal, auf der zahlenden Seite.
   const contracts = data.filter((c) => c.interval !== "once" && !c.mirror);
   const by = (status) => contracts.filter((c) => c.status === status);
@@ -26,7 +29,7 @@ export function Contracts() {
     <tbody>${items.map((c) => html`<tr key=${c.id}>
       <td><button class="link tx-name" style="color:inherit" onClick=${() => setEditing(c)}>${contractName(c)}</button>
         <div class="tx-purpose">${c.payment_count ? html`<a href=${link("umsaetze", { recurring_id: c.id, period: "all" })}>${count(c.payment_count, "Zahlung", "Zahlungen")}</a>` : "Noch keine Zahlung"}${c.account_name ? ` · ${c.account_name}` : ""}${c.note ? ` · ${c.note}` : ""}</div>
-        ${c.price_change && html`<div class="tx-purpose">Seit ${dateDe(c.price_change.date)}: ${eur(Math.abs(c.price_change.to_cents))} statt ${eur(Math.abs(c.price_change.from_cents))}</div>`}
+        ${c.price_change && html`<div class="tx-purpose">${priceChange(c)}</div>`}
         ${c.cancel_by && html`<div class="tx-purpose">Kündbar bis ${dateDe(c.cancel_by)}</div>`}</td>
       <td class="muted">${c.category_name || "Ohne Kategorie"}</td><td>${INTERVALS[c.interval]}</td>
       <td>${c.next_date ? dateDe(c.next_date) : "–"}</td>
@@ -36,6 +39,7 @@ export function Contracts() {
 
   return html`<${PageHead} title="Verträge" text="Regelmäßige Zahlungen werden aus den Umsätzen erkannt und bilden das Gerüst des Forecasts.">
       <button onClick=${refresh}>Umsätze neu prüfen</button><button class="primary" onClick=${() => setEditing({})}><${Icon} name="plus" />Vertrag anlegen</button><//>
+    ${params.id && !editing && html`<${Notice} kind="warning">Diesen Vertrag gibt es nicht mehr.<//>`}
     <div class="stats">
       <${Stat} label="Regelmäßige Einnahmen" value=${eur0(income)} hint="pro Monat" />
       <${Stat} label="Feste Ausgaben" value=${eur0(-fixed)} hint=${`pro Monat, ${eur0(-fixed * 12)} im Jahr`} />
@@ -49,8 +53,10 @@ export function Contracts() {
       ${by("active").length ? table(by("active"), edit) : html`<p class="empty">Noch keine bestätigten Verträge.</p>`}</section>
     ${by("ended").length > 0 && html`<section class="card"><header class="card-head"><div><h2>Beendet</h2><p>Von dir beendet, abgelaufen oder länger ohne Zahlung. Kommt wieder eine Zahlung, gilt der Vertrag als laufend.</p></div></header>${table(by("ended"), (c) => html`${c.ended_on && html`<button class="small" onClick=${() => status(c, "active", `„${c.name}“ läuft weiter.`)}>Läuft weiter</button>${" "}`}<button class="quiet small" onClick=${() => remove(c)}>Löschen</button>`)}</section>`}
     ${by("ignored").length > 0 && html`<details class="card"><summary>${count(by("ignored").length, "ausgeblendeter Vorschlag", "ausgeblendete Vorschläge")}</summary>${table(by("ignored"), (c) => html`<button class="small" onClick=${() => status(c, "active", `„${c.name}“ ist jetzt ein Vertrag.`)}>Doch ein Vertrag</button>`)}</details>`}
-    ${editing && html`<${ContractForm} contract=${editing.id ? editing : null} others=${by("active")} onClose=${() => setEditing(null)} onSaved=${reload} onRemove=${remove} />`}`;
+    ${editing && html`<${ContractForm} contract=${editing.id ? editing : null} others=${by("active")} onClose=${close} onSaved=${reload} onRemove=${remove} />`}`;
 }
+
+const priceChange = ({ price_change: p }) => `Seit ${dateDe(p.date)}: ${eur(Math.abs(p.to_cents))} statt ${eur(Math.abs(p.from_cents))}`;
 
 export const contractName = (c) => (c.counter_account_name ? `Umbuchung auf ${c.counter_account_name}` : c.name);
 
@@ -79,6 +85,7 @@ export function ContractForm({ contract, once, others = [], onClose, onSaved, on
       ${contract && html`<button type="button" class="quiet left" onClick=${() => { onClose(); onRemove(contract); }}>Löschen</button>`}
       ${contract?.status === "active" && html`<button type="button" class="quiet" onClick=${async () => { await api(`/recurring/${contract.id}`, { method: "PATCH", body: { status: "ended" } }); await onSaved(); onClose(); }}>Beendet</button>`}
       <button type="button" onClick=${onClose}>Abbrechen</button><button class="primary" disabled=${busy}>Speichern</button>`}>
+    ${contract?.payment_count > 0 && html`<p class="muted">${contract.price_change && `${priceChange(contract)}. `}<a href=${link("umsaetze", { recurring_id: contract.id, period: "all" })}>${count(contract.payment_count, "Zahlung", "Zahlungen")} ansehen</a></p>`}
     <div class="form-grid">
       <${Field} label="Bezeichnung" class="full"><input required maxlength="120" autofocus placeholder=${once ? "z. B. Sommerurlaub" : "z. B. Miete"} ...${field("name")} /><//>
       <${Field} label="Betrag" class="full"><${SignedMoneyInput} value=${values.amount_cents} onChange=${(v) => patch({ amount_cents: v })} /><//>
