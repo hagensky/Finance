@@ -17,7 +17,7 @@ export function Forecast({ params }) {
   const { accounts: allAccounts } = useStore();
   const [variable, setVariable] = useState(0);
   const [growth, setGrowth] = useState(0);
-  const [extra, setExtra] = useState(null);
+  const [extra, setExtra] = useState(Number.parseInt(params.extra, 10) || null); // etwa vom Sparpotenzial aus
   const [planning, setPlanning] = useState(null);
   const scenario = useDebounced(`${variable}|${extra ?? 0}|${Math.round(growth * 10)}`, 200).split("|");
   const set = (changes) => replaceRoute("forecast", { months, accounts, view, ...changes });

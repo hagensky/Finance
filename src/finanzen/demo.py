@@ -21,6 +21,7 @@ from .services import (
     orders,
     receipts,
     recurring,
+    savings,
     seasonal,
 )
 from .services.schedule import add_months, month_end, month_start
@@ -300,6 +301,13 @@ def load(conn: sqlite3.Connection, today: date | None = None) -> None:
         ("Neues Auto", 15_000_00, add_months(month_start(today), 26).isoformat(), ids[2], 3, db.now_iso())])
     recurring.refresh(conn, today)
     conn.execute("UPDATE recurring SET status = 'active' WHERE status = 'suggested' AND name NOT LIKE 'FitWerk%'")
+    # Zwei vorgemerkte Änderungen, damit die Seite „Sparpotenzial“ auch das zeigt.
+    for name, column, limit in (("FitWerk", "recurring_id", None), ("Café Morgenrot", "payee_key", 25_00)):
+        source = "SELECT id FROM recurring WHERE name LIKE ?" if column == "recurring_id" else "SELECT counterparty_key FROM transactions WHERE counterparty LIKE ?"
+        target = dict.fromkeys(("recurring_id", "category_id", "payee_key")) | {column: conn.execute(source, (f"{name}%",)).fetchone()[0]}
+        title, before = savings.cost_of(conn, target, today)
+        conn.execute(f"INSERT INTO savings_plans({column}, name, limit_cents, before_cents, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (target[column], title, limit, before, db.now_iso()))
     conn.execute(
         """INSERT INTO recurring(name, account_id, category_id, amount_cents, interval, anchor_date, status, source, created_at)
            VALUES ('Sommerurlaub (Anzahlung)', ?, ?, ?, 'once', ?, 'active', 'manual', ?)""",

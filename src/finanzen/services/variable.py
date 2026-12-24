@@ -31,7 +31,7 @@ def full_months(conn: sqlite3.Connection, account_ids: list[int], today: date, c
 
 def entries(conn: sqlite3.Connection, account_ids: list[int], start: date, end: date,
             contracts: Collection[str] = ()) -> Iterator[sqlite3.Row]:
-    """Zeilen mit booking_date, amount_cents, category_id, slug und kind ab `start` und vor `end`.
+    """Zeilen mit booking_date, amount_cents, category_id, slug, kind, Konto und Empfänger ab `start` und vor `end`.
 
     `contracts`: Verträge mit diesen Abständen ausnahmsweise mitzählen.
     """
@@ -39,7 +39,7 @@ def entries(conn: sqlite3.Connection, account_ids: list[int], start: date, end: 
     liquid = set(account_ids)
     has_card = conn.execute(f"SELECT 1 FROM accounts WHERE type = 'credit_card' AND id IN ({marks})", account_ids).fetchone()
     for row in conn.execute(
-        f"""SELECT e.booking_date, e.amount_cents, e.category_id, c.slug,
+        f"""SELECT e.tx_id, e.account_id, e.booking_date, e.amount_cents, e.category_id, e.counterparty, e.counterparty_key, c.slug,
                    COALESCE(c.kind, CASE WHEN e.amount_cents > 0 THEN 'income' ELSE 'expense' END) AS kind,
                    p.account_id AS peer_account_id
               FROM entries e

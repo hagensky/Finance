@@ -86,6 +86,10 @@ TRANSFER = [
     ("saving", "Sparen & Anlegen", []),
 ]
 
+# Vorauswahl für „Nötig oder verzichtbar?“. Unterkategorien folgen ihrer Hauptkategorie, alles Übrige von hier gilt als nötig.
+NEEDS = {"leisure": "optional", "shopping": "optional", "gifts": "optional", "donations": "optional",
+         "cash": "open", "other_expense": "open"}
+
 # Schlagworte werden als Wortanfänge in Empfänger und Verwendungszweck gesucht. Reihenfolge = Vorrang.
 KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("salary", ("gehalt", "lohn", "bezuege", "entgelt", "verguetung")),

@@ -147,6 +147,13 @@ def test_order_samples_explain_the_latest_payment(demo, name, provider):
     assert all(o["known"] for o in upload(demo, "/api/orders/preview", name, sample(demo, name), provider=provider).json()["orders"])
 
 
+def test_savings_page_has_something_to_show(demo):
+    page = demo.get("/api/savings").json()
+    assert {"category", "similar", "compare"} <= {f["kind"] for f in page["findings"]} and page["frequent"]
+    assert [(p["name"], p["done"]) for p in page["plans"]["items"]] == [("FitWerk Studio", False), ("Café Morgenrot", False)]
+    assert page["needs"]["optional"]["amount_cents"] > 0
+
+
 def test_every_listed_sample_exists(demo):
     files = demo.get("/api/demo/files").json()
     assert len(files) == 4 and all(sample(demo, f["name"]) for f in files)

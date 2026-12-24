@@ -5,6 +5,7 @@ import { Login, RenewRecoveryKey, ShowRecoveryKey } from "./pages/login.js";
 import { Dashboard } from "./pages/dashboard.js";
 import { Transactions } from "./pages/transactions.js";
 import { Reports } from "./pages/reports.js";
+import { Savings } from "./pages/savings.js";
 import { Forecast } from "./pages/forecast.js";
 import { Contracts } from "./pages/contracts.js";
 import { Budgets } from "./pages/budgets.js";
@@ -22,6 +23,7 @@ const PAGES = [
   ["", "Übersicht", "home", Dashboard],
   ["umsaetze", "Umsätze", "list", Transactions],
   ["auswertung", "Auswertung", "chart", Reports],
+  ["sparpotenzial", "Sparpotenzial", "idea", Savings],
   ["forecast", "Forecast", "trend", Forecast],
   ["vertraege", "Verträge", "repeat", Contracts],
   ["budgets", "Budgets", "gauge", Budgets],

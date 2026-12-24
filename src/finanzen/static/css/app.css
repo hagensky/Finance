@@ -158,6 +158,7 @@ main { padding: 26px 30px 60px; max-width: 1480px; width: 100%; margin: 0 auto; 
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .stats.busy { opacity: 0.5; }
+.stats.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 13px 18px; display: grid; gap: 1px; align-content: start; }
 .stat-label { color: var(--text-secondary); font-size: 13px; }
 .stat-value { font-size: 25px; font-weight: 620; letter-spacing: -0.01em; }
@@ -288,6 +289,19 @@ tr.selected td { background: var(--accent-soft); }
 .unclear > li { padding: 12px 0; }
 .candidate { border: 1px solid var(--border); border-radius: 8px; padding: 5px 6px 5px 12px; flex-wrap: nowrap; }
 .lead { font-size: 15px; line-height: 1.5; max-width: 900px; }
+.simple-list .finding { flex-wrap: wrap; padding: 10px 0; }
+.simple-list .finding .grow { white-space: normal; flex-basis: 260px; }
+.finding-name { font-weight: 600; margin-right: 8px; } .finding-name a { color: inherit; }
+.finding .hint { display: block; margin-top: 2px; }
+.finding-cost { min-width: 84px; text-align: right; }
+.finding-actions { gap: 4px; justify-content: flex-end; }
+.actions-cell .finding-actions { gap: 0; flex-wrap: nowrap; margin-right: -10px; }
+.need-bar { display: flex; gap: 2px; height: 20px; margin: 4px 0 10px; }
+.need-bar span { border-radius: 4px; min-width: 4px; }
+.need-bar .needed, .need-list .needed { background: var(--baseline); }
+.need-bar .open, .need-list .open { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.need-list li { align-items: flex-start; } .need-list .num { text-align: right; } .need-list .hint { display: block; }
+.need-list i { width: 11px; height: 11px; border-radius: 3px; margin-top: 5px; flex: none; }
 .simple-list time { color: var(--text-secondary); width: 82px; flex: none; font-variant-numeric: tabular-nums; }
 .simple-list time.month { width: 116px; }
 
@@ -352,7 +366,7 @@ dialog footer .left { margin-right: auto; }
   .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--border); padding: 10px; }
   .sidebar .nav-label, .sidebar-foot { display: none; } .brand { width: 100%; padding-bottom: 6px; }
   main { padding: 18px 14px 40px; }
-  .grid > * { grid-column: 1 / -1; } .form-grid, .scenario { grid-template-columns: 1fr; }
+  .grid > * { grid-column: 1 / -1; } .form-grid, .scenario, .stats.three { grid-template-columns: 1fr; }
   .tx-table .col-account { display: none; }
 }
 @media print {

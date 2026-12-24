@@ -429,6 +429,7 @@ def list_contracts(conn: sqlite3.Connection, today: date | None = None) -> list[
             contract["status"] = "ended"
         payments = history.get(contract["id"], [])
         contract["payment_count"] = len(payments)
+        contract["first_date"] = payments[0]["booking_date"] if payments else None
         # Umbuchungen zwischen eigenen Konten gibt es zweimal. Die empfangende Seite blendet die Oberfläche aus.
         contract["mirror"] = (contract["amount_cents"] > 0 and contract["counter_account_id"] is not None
                               and (contract["counter_account_id"], contract["account_id"]) in paying)

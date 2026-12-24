@@ -6,6 +6,7 @@ Mit grober Einschätzung des Aufwands. Nichts davon ist schon gebaut.
 
 | Idee | Nutzen | Aufwand |
 |---|---|---|
+| **Eingespartes zählen** | Auf der Seite „Sparpotenzial“ prüfen, ob vorgemerkte Änderungen gewirkt haben, und die Ersparnis zusammenrechnen | mittel |
 | **Gemeinsame Ausgaben** | Anteile von Partner oder WG festhalten, Ausgleich berechnen | mittel |
 
 ## Für den Serverbetrieb

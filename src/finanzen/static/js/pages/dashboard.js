@@ -8,6 +8,7 @@ import {
 
 import { contractName } from "./contracts.js";
 import { GoalLine } from "./goals.js";
+import { SavingsCard } from "./savings.js";
 
 export function Dashboard({ params }) {
   const { data: board, error, reload } = useApi("/dashboard");
@@ -23,6 +24,7 @@ export function Dashboard({ params }) {
       <${UpcomingCard} items=${board.upcoming} />
       ${board.budgets.length > 0 && html`<${BudgetCard} budgets=${board.budgets} />`}
       <${GoalsCard} />
+      <${SavingsCard} />
     </div>
     <${PeriodSection} params=${params} />`;
 }

@@ -455,6 +455,31 @@ MIGRATIONS: list[str] = [
     ALTER TABLE recurring ADD COLUMN seen_price_change TEXT;
     ALTER TABLE recurring ADD COLUMN seen_cancel_by TEXT;
     """,
+    # 8 – Sparpotenzial: nötig oder verzichtbar, ausgeblendete Hinweise, vorgemerkte Änderungen
+    """
+    -- NULL: nichts festgelegt, es gilt die Vorauswahl.
+    ALTER TABLE categories ADD COLUMN need TEXT CHECK (need IN ('needed','optional','open'));
+
+    CREATE TABLE savings_hidden (
+        key        TEXT PRIMARY KEY,
+        basis      TEXT NOT NULL,  -- Stand beim Ausblenden. Ändert er sich deutlich, erscheint der Hinweis wieder.
+        created_at TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    -- Genau eines von Vertrag, Kategorie und Empfänger ist gesetzt.
+    CREATE TABLE savings_plans (
+        id           INTEGER PRIMARY KEY,
+        recurring_id INTEGER UNIQUE REFERENCES recurring(id) ON DELETE CASCADE,
+        category_id  INTEGER UNIQUE REFERENCES categories(id) ON DELETE CASCADE,
+        payee_key    TEXT UNIQUE,
+        name         TEXT NOT NULL,
+        limit_cents  INTEGER CHECK (limit_cents >= 0),  -- Höchstbetrag im Monat, NULL: Vertrag kündigen
+        before_cents INTEGER NOT NULL CHECK (before_cents > 0),  -- Ausgaben im Jahr, als der Eintrag entstand
+        created_at   TEXT NOT NULL,
+        CHECK ((recurring_id IS NOT NULL) + (category_id IS NOT NULL) + (payee_key IS NOT NULL) = 1),
+        CHECK (limit_cents IS NOT NULL OR recurring_id IS NOT NULL)
+    );
+    """,
 ]
 
 
