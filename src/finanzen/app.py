@@ -74,7 +74,8 @@ def create_app(config: Config) -> FastAPI:
             # Fremde Webseiten können diesen Header nicht setzen (CSRF-Schutz zusätzlich zu SameSite=Strict).
             if request.method not in ("GET", "HEAD") and request.headers.get(CSRF_HEADER) != "1":
                 return JSONResponse({"detail": "Anfrage abgelehnt."}, 403)
-            if not config.demo and path not in auth_routes.PUBLIC_PATHS and not auth_routes.logged_in(request):
+            # In einem eigenen Thread: Wartet die Prüfung auf die Datenbank, müssen laufende Anfragen trotzdem fertig werden.
+            if not config.demo and path not in auth_routes.PUBLIC_PATHS and not await run_in_threadpool(auth_routes.logged_in, request):
                 return JSONResponse({"detail": "Bitte anmelden."}, 401)
             if path == auth_routes.RESTORE_AT_SETUP and not await run_in_threadpool(auth_routes.nothing_to_protect, vault, config):
                 return JSONResponse({"detail": "Bitte zuerst anmelden. Danach geht es unter „Einstellungen“ bei „Sicherungen“."}, 409)

@@ -32,17 +32,24 @@ class VaultError(Exception):
     """Die Datenbank lässt sich nicht öffnen. Der Text ist für die Oberfläche gedacht."""
 
 
+GIVE_WAY_SECONDS = 0.5
+
+
 class _Gate:
     """Beliebig viele dürfen gleichzeitig zugreifen, aber niemand, während die Datenbank ausgetauscht wird."""
 
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._users = 0
+        self._waiting = 0  # so viele wollen gerade alleinigen Zugriff
         self._closed = False
 
     @contextmanager
     def shared(self) -> Iterator[None]:
         with self._changed:
+            # Wer alleinigen Zugriff braucht, geht vor. Sonst käme er bei vielen Anfragen nie an die Reihe. Gewartet wird nur
+            # kurz, denn ein verschachtelter Zugriff muss weiterlaufen, damit der äußere fertig wird.
+            self._changed.wait_for(lambda: not self._waiting, GIVE_WAY_SECONDS)
             self._changed.wait_for(lambda: not self._closed)
             self._users += 1
         try:
@@ -56,9 +63,14 @@ class _Gate:
     def exclusive(self, timeout: float) -> Iterator[None]:
         with self._changed:
             # Erst schließen, wenn niemand mehr zugreift. So kann auch ein verschachtelter Zugriff nicht hängen bleiben.
-            if not self._changed.wait_for(lambda: not self._closed and self._users == 0, timeout):
-                raise VaultError("Die Datenbank ist gerade in Benutzung. Bitte gleich noch einmal versuchen.")
-            self._closed = True
+            self._waiting += 1
+            try:
+                if not self._changed.wait_for(lambda: not self._closed and self._users == 0, timeout):
+                    raise VaultError("Die Datenbank ist gerade in Benutzung. Bitte gleich noch einmal versuchen.")
+                self._closed = True
+            finally:
+                self._waiting -= 1
+                self._changed.notify_all()
         try:
             yield
         finally:
