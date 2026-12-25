@@ -93,6 +93,7 @@ class Filters:
         amount_max: int | None = None,
         recurring_id: int | None = None,
         import_id: int | None = None,
+        payee: Annotated[str, Query(description="Empfängerschlüssel ohne Filialnummern")] = "",
         tag: int | None = None,
         tax: str = "",
         receipt: Literal["", "yes", "no"] = "",
@@ -134,6 +135,8 @@ class Filters:
             add("t.recurring_id = ?", recurring_id)
         if import_id is not None:
             add("t.import_id = ?", import_id)
+        if payee:
+            add("? IN (t.counterparty_key, t.merchant_key)", payee)
         if tag is not None:
             add("t.id IN (SELECT transaction_id FROM current_tags WHERE tag_id = ?)", tag)
         if tax == "any":

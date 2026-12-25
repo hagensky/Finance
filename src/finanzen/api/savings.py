@@ -18,8 +18,12 @@ class FindingKey(BaseModel):
     key: str = Field(min_length=1, max_length=300)
 
 
+Need = Literal["needed", "optional", "open"]
+
+
 class NeedsIn(BaseModel):
-    needs: dict[int, Literal["needed", "optional", "open"]] = Field(max_length=2000)
+    groups: dict[int, Need] = Field({}, max_length=2000)  # Hauptkategorien, gilt für alles darunter
+    needs: dict[int, Need] = Field({}, max_length=2000)  # einzelne Kategorien, geht vor
 
 
 class PlanIn(BaseModel):
@@ -77,6 +81,9 @@ def show_all(conn: Db) -> dict:
 
 @router.put("/needs")
 def set_needs(body: NeedsIn, conn: Db) -> dict:
+    # Auch Unterkategorien ohne Ausgaben: Sonst behielten sie eine frühere Festlegung, von der im Dialog nichts zu sehen war.
+    conn.executemany("UPDATE categories SET need = ? WHERE (id = ? OR parent_id = ?) AND kind = 'expense'",
+                     [(n, i, i) for i, n in body.groups.items()])
     conn.executemany("UPDATE categories SET need = ? WHERE id = ? AND kind = 'expense'", [(n, i) for i, n in body.needs.items()])
     return {"ok": True}
 

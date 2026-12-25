@@ -25,6 +25,8 @@ MAX_FREQUENT = 5
 # So weit zurück gilt eine Preiserhöhung noch als neu.
 PRICE_MONTHS = 15
 UNCHANGED_MONTHS = 23
+# Ab so vielen vollen Monaten seit dem Vormerken zeigt sich, was sich geändert hat.
+SETTLED_MONTHS = 3
 # Hier gibt es kaum etwas zu entscheiden, ein Hinweis wäre nur lästig.
 _FIXED = {"rent", "mortgage", "broadcast", "health", "childcare", "loan", "taxes"}
 # Hier lohnt ein Vergleich, und ein Wechsel ist unbedenklich. Bei Kranken- und Lebensversicherungen ist er das nicht.
@@ -39,19 +41,30 @@ class _Facts:
     """Alles, woraus Hinweise und Vorgemerktes entstehen."""
 
     def __init__(self, conn: sqlite3.Connection, today: date) -> None:
-        self.conn, self.today = conn, today
+        self.conn, self.today, self.this_month = conn, today, month_start(today)
         self.categories = {r["id"]: r for r in conn.execute("SELECT id, slug, name, parent_id, need FROM categories")}
-        self.account_ids = [r["id"] for r in conn.execute("SELECT id FROM accounts")]
-        self.months = variable.full_months(conn, self.account_ids, today, 24) if self.account_ids else []
-        self.this_month = month_start(today)
-        self.window = min(12, len(self.months))  # Monate, aus denen Jahreswerte entstehen
-        self.compared = min(12, len(self.months) // 2)  # So viele Monate werden mit ebenso vielen davor verglichen.
         self.contracts = recurring.list_contracts(conn, today)
-        self.running = [c for c in self.contracts if c["status"] in ("active", "suggested") and c["interval"] != "once"
-                        and c["amount_cents"] < 0 and c["category_kind"] != "transfer" and c["counter_account_id"] is None]
-        self.lasting = [c for c in self.running if not c["end_date"]]  # Was ohnehin ausläuft, braucht keinen Hinweis mehr.
-        entries = variable.entries(conn, self.account_ids, self._ago(max(self.window, 2 * self.compared)), today + timedelta(days=1))
-        self.spending = sorted((e for e in entries if e["kind"] == "expense"), key=lambda e: (e["booking_date"], e["tx_id"]))
+        costly = [c for c in self.contracts if c["interval"] != "once" and c["amount_cents"] < 0
+                  and c["category_kind"] != "transfer" and c["counter_account_id"] is None]
+        self.running = [c for c in costly if c["status"] in ("active", "suggested")]
+        planned = {r[0] for r in conn.execute("SELECT recurring_id FROM savings_plans")}
+        # Was ohnehin ausläuft oder schon vorgemerkt ist, braucht keinen Hinweis mehr.
+        self.lasting = [c for c in self.running if not c["end_date"] and c["id"] not in planned]
+        # Kategorien, aus deren Ausgaben Verträge herausgenommen sind, auch inzwischen beendete.
+        self.with_contract = {c["category_id"] for c in costly
+                              if c["status"] != "ignored" and (c["last_seen"] or "") >= self._ago(24).isoformat()}
+
+        self.covered = _covered_months(conn, today)
+        accounts = list(self.covered)
+        # Zahlungen beendeter Verträge sind keine Gewohnheit und fallen von allein weg.
+        entries = [e for e in variable.entries(conn, accounts, self._ago(24), today + timedelta(days=1))
+                   if e["kind"] == "expense" and e["recurring_id"] is None] if accounts else []
+        self.spending = _purchases(entries)
+        # Ein Tagesgeldkonto ohne Ausgaben sagt nichts darüber, wie weit die Ausgaben zurückreichen.
+        self.accounts = {e["account_id"] for e in self.spending} | {c["account_id"] for c in self.running if c["account_id"]}
+        months = max((self.covered.get(a, 0) for a in self.accounts), default=0)
+        self.months = [self._ago(n) for n in range(months, 0, -1)]
+        self.window = min(12, months)  # Monate, aus denen Jahreswerte entstehen
 
     def _ago(self, months: int) -> date:
         return add_months(self.this_month, -months)
@@ -62,36 +75,100 @@ class _Facts:
         parent = self.categories.get(category["parent_id"]) if category else None
         return {c["slug"] for c in (category, parent) if c and c["slug"]}
 
-    def recent(self) -> list[sqlite3.Row]:
-        """Ausgaben ohne Verträge in den Monaten, aus denen Jahreswerte entstehen."""
-        start, end = self._ago(self.window).isoformat(), self.this_month.isoformat()
-        return [e for e in self.spending if start <= e["booking_date"] < end]
+    def recent(self, purchases: list[dict], months: int = 12) -> list[dict]:
+        """Käufe der letzten vollen Monate, je Konto nur aus Monaten, die seine Umsätze ganz abdecken."""
+        start = {a: self._ago(min(months, covered)).isoformat() for a, covered in self.covered.items()}
+        return [p for p in purchases if start[p["account_id"]] <= p["booking_date"] < self.this_month.isoformat()]
 
-    def yearly(self, cents: int, months: int) -> int:
-        return (cents * 12 + months // 2) // months
+    def yearly(self, purchases: list[dict], months: int = 12) -> int:
+        """Kosten im Jahr aus den letzten vollen Monaten.
 
-    def comparison(self) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
-        """Ausgaben zuletzt und in der gleich langen Zeit davor, nur für Konten, deren Umsätze beides abdecken.
-
-        Sonst sähe es bei einem erst kürzlich verbundenen Konto so aus, als wäre alles teurer geworden.
+        Hochgerechnet wird je Konto. Ein erst kürzlich verbundenes zählte sonst viel zu wenig.
         """
-        start, middle, end = (self._ago(n).isoformat() for n in (2 * self.compared, self.compared, 0))
-        limit = (self._ago(2 * self.compared) + timedelta(days=5)).isoformat()
-        covered = {r["account_id"] for r in self.conn.execute(
-            "SELECT account_id FROM transactions GROUP BY account_id HAVING MIN(booking_date) <= ?", (limit,))}
-        known = [e for e in self.spending if e["account_id"] in covered]
-        return ([e for e in known if middle <= e["booking_date"] < end], [e for e in known if start <= e["booking_date"] < middle])
+        return sum(_per_year(_spent(group), min(months, self.covered[account]))
+                   for account, group in _by(self.recent(purchases, months), "account_id").items())
+
+    def compared(self, account_id: int) -> int:
+        """So viele Monate werden bei einem Konto mit ebenso vielen davor verglichen. 0: Dafür ist es zu neu."""
+        covered = self.covered[account_id]
+        return min(12, covered // 2) if covered >= MIN_MONTHS else 0
+
+    def comparison(self, purchases: list[dict]) -> tuple[int, list[dict], list[dict]]:
+        """Monate, Käufe zuletzt und in der gleich langen Zeit davor.
+
+        Wie weit der Vergleich reicht, bestimmt das Konto mit den meisten dieser Ausgaben. Konten, deren Umsätze nicht beides
+        abdecken, bleiben außen vor. Sonst sähe es bei ihnen so aus, als wäre alles teurer geworden.
+        """
+        spent = {a: _spent(group) for a, group in _by(purchases, "account_id").items() if self.compared(a)}
+        if not spent:
+            return 0, [], []
+        months = self.compared(max(spent, key=spent.get))
+        start, middle, end = (self._ago(n).isoformat() for n in (2 * months, months, 0))
+        known = [p for p in purchases if self.covered[p["account_id"]] >= 2 * months]
+        return (months, [p for p in known if middle <= p["booking_date"] < end],
+                [p for p in known if start <= p["booking_date"] < middle])
 
 
-def _by(entries: list[sqlite3.Row], column: str) -> dict:
+def _covered_months(conn: sqlite3.Connection, today: date) -> dict[int, int]:
+    """Volle Monate je Konto, für die es Umsätze gibt, höchstens 24.
+
+    Löst ein Konto ein stillgelegtes derselben Art ab, etwa bei einer neuen Karte, übernimmt es dessen Vorgeschichte.
+    Sonst zählten die Ausgaben aus der Zeit vor dem Wechsel doppelt.
+    """
+    spans = conn.execute("""SELECT t.account_id AS id, a.type, MIN(t.booking_date) AS first, MAX(t.booking_date) AS last
+                              FROM transactions t JOIN accounts a ON a.id = t.account_id GROUP BY t.account_id""").fetchall()
+    unused_since = add_months(month_start(today), -1).isoformat()
+    covered = {}
+    for span in spans:
+        switched = min(unused_since, (date.fromisoformat(span["first"]) + timedelta(days=31)).isoformat())
+        replaced = [s["id"] for s in spans if s["id"] != span["id"] and s["type"] == span["type"]
+                    and s["first"] < span["first"] and s["last"] < switched]
+        covered[span["id"]] = len(variable.full_months(conn, [span["id"], *replaced], today, 24))
+    return covered
+
+
+def _purchases(entries: list[sqlite3.Row]) -> list[dict]:
+    """Käufe mit ihren Kosten in `cents`, älteste zuerst. Erstattungen mindern den Kauf, zu dem sie gehören.
+
+    Als eigene Bewegung würden sie das Bild verzerren: Kauf und Rückgabe können in verschiedene Zeiträume fallen, und ein
+    zurückgegebener Kauf ist keine Ausgabe. Findet sich kein Kauf mehr, liegt er zu weit zurück und die Erstattung zählt nicht.
+    """
+    by_category: dict[int | None, list[dict]] = defaultdict(list)
+    for entry in sorted(entries, key=lambda e: (e["booking_date"], e["amount_cents"] > 0, e["tx_id"])):
+        earlier, left = by_category[entry["category_id"]], entry["amount_cents"]
+        if left < 0:
+            earlier.append(dict(entry) | {"cents": -left})
+            continue
+        # Am ehesten gehört sie zum jüngsten Kauf beim selben Empfänger, sonst zu einem über denselben Betrag.
+        for purchase in sorted(reversed(earlier), reverse=True, key=lambda p, e=entry: (
+                p["counterparty_key"] == e["counterparty_key"], p["cents"] == e["amount_cents"], p["cents"] > e["amount_cents"])):
+            part = min(left, purchase["cents"])
+            purchase["cents"] -= part
+            left -= part
+            if not left:
+                break
+    return sorted((p for group in by_category.values() for p in group if p["cents"] > 0), key=lambda p: (p["booking_date"], p["tx_id"]))
+
+
+def _by(purchases: list[dict], column: str) -> dict:
     groups = defaultdict(list)
-    for entry in entries:
-        groups[entry[column]].append(entry)
+    for purchase in purchases:
+        groups[purchase[column]].append(purchase)
     return groups
 
 
-def _spent(entries: list[sqlite3.Row]) -> int:
-    return -sum(e["amount_cents"] for e in entries)
+def _spent(purchases: list[dict]) -> int:
+    return sum(p["cents"] for p in purchases)
+
+
+def _main(purchases: list[dict], column: str):
+    """Wohin das meiste Geld ging, etwa die Kategorie mit den höchsten Ausgaben."""
+    groups = _by(purchases, column)
+    return max(groups, key=lambda value: _spent(groups[value]), default=None)
+
+
+def _per_year(cents: int, months: int) -> int:
+    return (cents * 12 + months // 2) // months
 
 
 def yearly_cost(contract: dict) -> int:
@@ -106,32 +183,30 @@ def _contract(contract: dict) -> dict:
 
 
 def _risen_categories(facts: _Facts) -> list[dict]:
-    recent, before = facts.comparison()
-    latest, previous, year = _by(recent, "category_id"), _by(before, "category_id"), _by(facts.recent(), "category_id")
-    with_contract = {c["category_id"] for c in facts.running}
     found = []
-    for category_id, entries in latest.items():
+    for category_id, purchases in _by(facts.spending, "category_id").items():
         if category_id is None or facts.slugs(category_id) & _FIXED:
             continue
-        earlier = previous.get(category_id, [])
-        now, then = _spent(entries), max(0, _spent(earlier))
-        extra = facts.yearly(now - then, facts.compared)
+        months, recent, before = facts.comparison(purchases)
+        now, then = _spent(recent), _spent(before)
+        if not now:
+            continue
+        extra = _per_year(now - then, months)
         if extra < MIN_EXTRA_CENTS or (now - then) * 5 < then:
             continue
         # Eine einzelne große Anschaffung ist keine Gewohnheit: Ohne die jeweils größte Zahlung muss es auch mehr sein.
-        largest = [max((-e["amount_cents"] for e in group), default=0) for group in (entries, earlier)]
+        largest = [max((p["cents"] for p in group), default=0) for group in (recent, before)]
         if ((now - largest[0]) - (then - largest[1])) * 2 < now - then:
             continue
-        payments = [e for e in entries if e["amount_cents"] < 0]
-        payees = Counter(e["counterparty_key"] for e in payments if e["counterparty_key"])
+        payees = Counter(p["counterparty_key"] for p in recent if p["counterparty_key"])
         payee, payee_count = payees.most_common(1)[0] if payees else (None, 0)
-        cost = facts.yearly(_spent(year[category_id]), facts.window)
+        cost = facts.yearly(purchases)
         found.append({
             "kind": "category", "key": f"category:{category_id}", "basis": str(cost), "weight": extra,
             "name": facts.categories[category_id]["name"], "category_id": category_id, "yearly_cents": cost,
-            "extra_cents": extra, "count": len(payments), "payee_count": payee_count,
-            "payee": next((e["counterparty"] for e in reversed(payments) if e["counterparty_key"] == payee), None),
-            "without_contracts": category_id in with_contract})
+            "extra_cents": extra, "compared_months": months, "count": len(recent), "payee_count": payee_count,
+            "payee": next((p["counterparty"] for p in reversed(recent) if p["counterparty_key"] == payee), None),
+            "without_contracts": category_id in facts.with_contract})
     return found
 
 
@@ -185,19 +260,27 @@ def _single_contracts(facts: _Facts, grouped: set[int]) -> list[dict]:
 
 def _frequent_payees(facts: _Facts) -> list[dict]:
     """Viele kleine Zahlungen an denselben Empfänger."""
+    groups = defaultdict(list)
+    for purchase in facts.recent(facts.spending):
+        for key in dict.fromkeys((purchase["counterparty_key"], purchase["bank_key"])):
+            groups[key].append(purchase)
     found = []
-    for key, entries in _by(facts.recent(), "counterparty_key").items():
-        count = len({e["tx_id"] for e in entries if e["amount_cents"] < 0})
-        spent = _spent(entries)
-        if not key or count < facts.window or spent > count * SMALL_CENTS:
+    for key, purchases in groups.items():
+        own = [p for p in purchases if p["counterparty_key"] == key]
+        # Sind die Zahlungen an PayPal überwiegend erklärt, stehen sie hier schon unter den Händlern.
+        if not key or len(own) * 2 < len(purchases):
             continue
-        cost = facts.yearly(spent, facts.window)
-        category_id = max(((_spent(group), c) for c, group in _by(entries, "category_id").items()), key=lambda x: x[0])[1]
+        count, spent = len({p["tx_id"] for p in purchases}), _spent(purchases)
+        months = max(min(12, facts.covered[p["account_id"]]) for p in purchases)
+        if count < max(months, MIN_MONTHS) or spent > count * SMALL_CENTS:
+            continue
+        cost, category_id = facts.yearly(purchases), _main(purchases, "category_id")
         if cost < MIN_EXTRA_CENTS or facts.slugs(category_id) & _FIXED:
             continue
         found.append({"kind": "payee", "key": f"payee:{key}", "basis": str(cost), "weight": cost, "payee_key": key,
-                      "name": entries[-1]["counterparty"], "category_id": category_id, "count": count,
-                      "average_cents": (spent + count // 2) // count, "yearly_cents": cost})
+                      "bank_key": _main(purchases, "bank_key"), "name": own[-1]["counterparty"], "category_id": category_id,
+                      "count": count, "average_cents": (spent + count // 2) // count, "yearly_cents": cost,
+                      "from": facts._ago(months).isoformat()})
     return found
 
 
@@ -263,10 +346,11 @@ def _needs(facts: _Facts, tree: list[dict]) -> dict:
 # --- Vorgemerkt -------------------------------------------------------------------------------------
 
 
-def _belongs(plan: dict | sqlite3.Row, entry: sqlite3.Row) -> bool:
+def _belongs(plan: dict | sqlite3.Row, purchase: dict) -> bool:
     if plan["category_id"] is not None:
-        return entry["category_id"] == plan["category_id"]
-    return entry["counterparty_key"] == plan["payee_key"]
+        return purchase["category_id"] == plan["category_id"]
+    # Auch der Empfänger laut Bank zählt: Erklärt eine Datei die Zahlungen an PayPal, bleiben es Zahlungen an PayPal.
+    return plan["payee_key"] in (purchase["counterparty_key"], purchase["bank_key"])
 
 
 def cost_of(conn: sqlite3.Connection, target: dict, today: date) -> tuple[str, int]:
@@ -277,13 +361,14 @@ def cost_of(conn: sqlite3.Connection, target: dict, today: date) -> tuple[str, i
         if contract is None:
             raise SavingsError("Dieser Vertrag läuft nicht mehr.")
         return contract["name"], yearly_cost(contract)
-    entries = [e for e in facts.recent() if _belongs(target, e)]
-    cost = facts.yearly(_spent(entries), facts.window) if entries else 0
+    purchases = facts.recent([p for p in facts.spending if _belongs(target, p)])
+    cost = facts.yearly(purchases)
     if cost <= 0:
         raise SavingsError("Dazu gibt es in den letzten Monaten keine Ausgaben.")
     if target["category_id"] is not None:
         return facts.categories[target["category_id"]]["name"], cost
-    return entries[-1]["counterparty"], cost
+    own = [p for p in purchases if p["counterparty_key"] == target["payee_key"]]
+    return (own or purchases)[-1]["counterparty"], cost
 
 
 def check_limit(limit_cents: int | None, before_cents: int) -> None:
@@ -291,40 +376,66 @@ def check_limit(limit_cents: int | None, before_cents: int) -> None:
         raise SavingsError("Das ist nicht weniger als bisher. Bitte einen kleineren Betrag eingeben.")
 
 
+def move_category(conn: sqlite3.Connection, old: int, new: int, today: date) -> None:
+    """Vor dem Zusammenlegen zweier Kategorien: Das Vorgemerkte zieht mit um.
+
+    Die bisherigen Ausgaben der Zielkategorie kommen zum Höchstbetrag dazu, die Ersparnis bleibt also gleich.
+    Ist die Zielkategorie selbst vorgemerkt, gilt das.
+    """
+    if not conn.execute("SELECT 1 FROM savings_plans WHERE category_id = ?", (old,)).fetchone():
+        return
+    facts = _Facts(conn, today)
+    cost = facts.yearly([p for p in facts.spending if p["category_id"] == new])
+    conn.execute("""UPDATE OR IGNORE savings_plans SET category_id = ?, limit_cents = limit_cents + ?, before_cents = before_cents + ?
+                     WHERE category_id = ?""", (new, round(cost / 12), cost, old))
+
+
 def _plans(facts: _Facts) -> dict:
-    """Vorgemerkte Änderungen und was sie zusammen im Jahr bringen."""
+    """Vorgemerkte Änderungen und was sie zusammen im Jahr noch bringen.
+
+    Die Wirkung ergibt sich aus dem, was gerade ausgegeben wird. Was schon gespart ist, steckt auch im Forecast schon drin.
+    """
     contracts = {c["id"]: c for c in facts.contracts}
-    this_month = [e for e in facts.spending if e["booking_date"] >= facts.this_month.isoformat()]
-    items = []
+    items, own = [], {}
     for row in facts.conn.execute("SELECT * FROM savings_plans ORDER BY created_at, id"):
-        plan = dict(row) | {"effect_cents": row["before_cents"] - 12 * (row["limit_cents"] or 0), "done": False, "part_of": None}
+        plan = dict(row) | {"part_of": None}
         if plan["recurring_id"] is not None:
-            contract = contracts.get(plan["recurring_id"])
-            running = contract is not None and contract["status"] in ("active", "suggested")
-            plan["last_date"] = contract["last_seen"] if contract else None
-            plan["ended"] = not running
-            if contract:
-                plan |= {"name": contract["name"], "cancel_by": contract["cancel_by"]}
-            plan["done"] = not running or (plan["limit_cents"] is not None and yearly_cost(contract) <= 12 * plan["limit_cents"])
+            contract = contracts[plan["recurring_id"]]
+            running = contract["status"] in ("active", "suggested")
+            plan |= {"name": contract["name"], "cancel_by": contract["cancel_by"], "last_date": contract["last_seen"],
+                     "ended": contract["status"] == "ended", "end_date": contract["end_date"] if running else None,
+                     # Gelöscht heißt nur: Die Anwendung verfolgt ihn nicht mehr. Abgebucht wird vielleicht weiter.
+                     "missing": contract["status"] == "ignored"}
+            current = yearly_cost(contract) if running and not contract["end_date"] else 0
         else:
-            plan["month_cents"] = max(0, _spent([e for e in this_month if _belongs(plan, e)]))
+            own[plan["id"]] = purchases = [p for p in facts.spending if _belongs(plan, p)]
+            settled = sum(m > date.fromisoformat(plan["created_at"][:10]) for m in facts.months)
+            plan |= {"missing": not purchases, "since_months": settled if settled >= SETTLED_MONTHS else 0,
+                     "month_cents": _spent([p for p in purchases if p["booking_date"] >= facts.this_month.isoformat()])}
             if plan["category_id"] is not None:
                 plan["name"] = facts.categories[plan["category_id"]]["name"]
+            current = facts.yearly(purchases, min(12, plan["since_months"] or 12))
+        effect = 0 if plan["missing"] else max(0, current - 12 * (plan["limit_cents"] or 0))
+        plan |= {"current_cents": current, "effect_cents": effect, "done": not effect and not plan["missing"],
+                 "saved_cents": max(0, plan["before_cents"] - current)}
         items.append(plan)
-    # Ein Empfänger, dessen Kategorie ebenfalls vorgemerkt ist, zählt nicht doppelt.
-    limited = {p["category_id"]: p for p in items if p["category_id"] is not None}
-    inside: dict[int, int] = defaultdict(int)
-    for plan in items:
-        if plan["payee_key"] is None or not limited:
-            continue
-        spent = {c: _spent(group) for c, group in _by([e for e in facts.recent() if _belongs(plan, e)], "category_id").items()}
-        main = max(spent, key=spent.get, default=None)
-        if main in limited:
-            plan["part_of"] = limited[main]["name"]
-            inside[main] += plan["effect_cents"]
-    total = sum(p["effect_cents"] for p in items if not p["done"] and not p["part_of"])
-    total += sum(max(0, cents - limited[c]["effect_cents"]) for c, cents in inside.items())
-    return {"items": items, "open_count": sum(not p["done"] for p in items), "yearly_cents": total}
+
+    # Was in etwas anderem Vorgemerkten enthalten ist, zählt nicht doppelt.
+    categories, payees = ({p[column]: p for p in items if p[column] is not None and not p["missing"]}
+                          for column in ("category_id", "payee_key"))
+    inside: dict[int, list[dict]] = defaultdict(list)
+    for plan in payees.values():
+        purchases = facts.recent(own[plan["id"]])
+        around = categories.get(_main(purchases, "category_id")) or payees.get(_main(purchases, "bank_key"))
+        if around and around is not plan:
+            plan["part_of"] = around["name"]
+            inside[around["id"]].append(plan)
+
+    def together(plan: dict) -> int:
+        return max(plan["effect_cents"], sum(together(p) for p in inside[plan["id"]]))
+
+    return {"items": items, "open_count": sum(not p["done"] and not p["missing"] for p in items),
+            "yearly_cents": sum(together(p) for p in items if not p["part_of"])}
 
 
 def overview(conn: sqlite3.Connection, today: date) -> dict:
@@ -334,24 +445,27 @@ def overview(conn: sqlite3.Connection, today: date) -> dict:
     if not result["ready"]:
         return result
     hidden = {r["key"]: r["basis"] for r in conn.execute("SELECT key, basis FROM savings_hidden")}
-    planned = {(kind, p[column]) for p in result["plans"]["items"]
-               for kind, column in (("contract", "recurring_id"), ("category", "category_id"), ("payee", "payee_key"))
-               if p[column] is not None}
+    # Vorgemerkte Verträge sind schon in `lasting` ausgenommen, damit aus ihrer Gruppe die übrigen bleiben.
+    planned = {(column, p[column]) for p in result["plans"]["items"] for column in ("category_id", "payee_key")}
     findings, frequent, hidden_count = [], [], 0
     for finding in _findings(facts):
-        targets = {("contract", c["id"]) for c in finding.get("contracts", [])} or {
-            (finding["kind"], finding["payee_key"] if finding["kind"] == "payee" else finding["category_id"])}
-        if targets & planned:
+        if finding["kind"] == "category" and ("category_id", finding["category_id"]) in planned:
+            continue
+        if finding["kind"] == "payee" and planned & {("payee_key", finding["payee_key"]), ("payee_key", finding["bank_key"])}:
             continue
         if finding["key"] in hidden and _still_hidden(finding, hidden[finding["key"]]):
             hidden_count += 1
             continue
-        public = {k: v for k, v in finding.items() if k not in ("basis", "weight")}
+        public = {k: v for k, v in finding.items() if k not in ("basis", "weight", "bank_key")}
         (frequent if finding["kind"] == "payee" else findings).append(public)
     first, last = facts.months[-facts.window], month_end(facts.months[-1])
     summary = reports.summary(conn, first, last)
+    names = dict(conn.execute("SELECT id, name FROM accounts").fetchall())
+    compared = {a: facts.compared(a) for a in {p["account_id"] for p in facts.recent(facts.spending)}}
     return result | {
-        "from": first.isoformat(), "to": last.isoformat(), "months": facts.window, "compared_months": facts.compared,
+        "from": first.isoformat(), "to": last.isoformat(), "months": facts.window,
+        "compared_months": min((n for n in compared.values() if n), default=0),
+        "projected": any(facts.covered[a] < 12 for a in compared), "too_new": sorted(names[a] for a, n in compared.items() if not n),
         "expense_cents": summary["totals"]["expense_cents"], "needs": _needs(facts, summary["expense_categories"]),
         "uncategorized_count": summary["uncategorized_count"],
         "findings": findings, "frequent": frequent[:MAX_FREQUENT], "hidden_count": hidden_count}

@@ -29,7 +29,7 @@ export function Transactions({ params }) {
 
   const range = resolvePeriod(period);
   const { sort = "date" } = params;
-  const keys = ["q", "accounts", "category", "direct", "kind", "amount_min", "amount_max", "recurring_id", "import_id", "tag", "tax", "receipt"];
+  const keys = ["q", "accounts", "category", "direct", "kind", "amount_min", "amount_max", "recurring_id", "import_id", "payee", "tag", "tax", "receipt"];
   const filter = range && { ...Object.fromEntries(keys.map((k) => [k, params[k]])), from: range[0], to: range[1] };
   const { data, error, loading, reload } = useApi(filter && `/transactions${query({ ...filter, sort, limit: LIMIT, offset: page * LIMIT })}`);
   const refresh = () => Promise.all([reload(), reloadStore()]);
@@ -75,7 +75,7 @@ export function Transactions({ params }) {
     <button class="sort" onClick=${() => set({ sort: sort === key ? `-${key}` : key })}>${label}${sort === key ? " ↓" : sort === `-${key}` ? " ↑" : ""}</button></th>`;
   const items = data?.items || [];
   const extraFilter = params.recurring_id ? `Vertrag: ${items[0]?.recurring_name || "…"}` : params.import_id ? "Nur aus einem Import"
-    : params.direct ? "Ohne Unterkategorien" : null;
+    : params.payee ? `Empfänger wie „${(items[0]?.counterparty_key === params.payee ? items[0].counterparty : items[0]?.merchant) || params.payee}“` : params.direct ? "Ohne Unterkategorien" : null;
   const active = keys.some((k) => params[k]) || params.period;
 
   return html`<${PageHead} title="Umsätze">
@@ -97,7 +97,7 @@ export function Transactions({ params }) {
       <select aria-label="Belege" value=${params.receipt || ""} onChange=${(e) => set({ receipt: e.target.value })}>
         <option value="">Belege: alle</option><option value="yes">Mit Beleg</option><option value="no">Ohne Beleg</option></select>
       <${AmountRange} params=${params} set=${set} />
-      ${extraFilter && html`<button class="chip" onClick=${() => set({ recurring_id: "", import_id: "", direct: "" })} title="Filter entfernen"><span>${extraFilter}</span> ✕</button>`}
+      ${extraFilter && html`<button class="chip" onClick=${() => set({ recurring_id: "", import_id: "", payee: "", direct: "" })} title="Filter entfernen"><span>${extraFilter}</span> ✕</button>`}
       ${active && html`<button class="quiet small" onClick=${() => { setText(""); replaceRoute("umsaetze", {}); }}>Filter zurücksetzen</button>`}
     </div>
     ${error && html`<${Notice} kind="error">${error}<//>`}

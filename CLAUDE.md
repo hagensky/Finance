@@ -29,7 +29,7 @@ uv run ruff check src tests
   - `rules.py` und `marks.py`: Regeln vergeben Kategorie, Schlagwort und Steuer-Merker. Was von Hand gesetzt oder entfernt wurde, ändern sie nicht.
   - `orders.py`: Zahlungen von PayPal und Amazon erklären vorhandene Umsätze (`transactions.merchant`), sie sind selbst keine Umsätze. `enrich.py` legt fest, was nach neuen Umsätzen nacheinander läuft.
   - `receipts.py`: Belege als Inhalt in der Datenbank, nie als Datei daneben. Das Format wird am Inhalt erkannt; angenommen wird nur, was der Browser nicht als Code ausführt. Hochladen ohne Formular, weil Formulare größere Dateien lesbar zwischenlagern.
-  - `savings.py`: Sparpotenzial. Hinweise werden bei jedem Aufruf neu berechnet, gespeichert ist nur, was der Benutzer entschieden hat (`savings_hidden`, `savings_plans`, `categories.need`). Keine Urteile und keine Preisvergleiche, dafür müssten Daten den Rechner verlassen.
+  - `savings.py`: Sparpotenzial. Hinweise werden bei jedem Aufruf neu berechnet, gespeichert ist nur, was der Benutzer entschieden hat (`savings_hidden`, `savings_plans`, `categories.need`). Was Vorgemerktes noch bringt, ergibt sich aus den aktuellen Ausgaben, `before_cents` dient nur dem Rückblick. Keine Urteile und keine Preisvergleiche, dafür müssten Daten den Rechner verlassen.
   - `amortization.py`: Tilgungsplan ohne Datenbank, `loans.py` wendet ihn auf Kreditkonten an.
 - `src/finanzen/api/`: dünne HTTP-Schicht
 - `src/finanzen/desktop.py`: Start per Doppelklick ohne Konsole. `instance.py` sorgt für höchstens eine laufende Anwendung je Datenverzeichnis, `server.py` für Bereitschaft und Beenden.
@@ -41,6 +41,7 @@ uv run ruff check src tests
 
 - Datenbankzugriff nur über `Vault.session()`. `sqlite3` immer als `from sqlcipher3 import dbapi2 as sqlite3` einbinden, die Fassung der Standardbibliothek kann die Datei nicht öffnen und ihre Ausnahmen passen nicht.
 - Nichts Lesbares neben die Datenbank schreiben: keine Klartextkopien, keine Umsätze oder Schlüssel in Protokollen.
+- In `async`-Funktionen nie direkt auf die Datenbank zugreifen, sondern über `run_in_threadpool`. Sonst steht beim Warten der ganze Server.
 - Beträge sind ganze Cent (`*_cents`), Datumswerte ISO-Text. Nie `float` für Geld.
 - Kontostände werden aus Ankern (`balance_anchors`) plus Umsätzen berechnet, nie gespeichert.
 - Umbuchungen (`kind = 'transfer'`) zählen weder als Einnahme noch als Ausgabe.

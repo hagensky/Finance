@@ -131,6 +131,10 @@ def _card(today: date, rng: random.Random) -> tuple[list[RawTransaction], list[R
             for shop, low, high, chance in shops:
                 if rng.random() < chance:
                     lines.append((month.replace(day=day), rng.uniform(low, high), shop, ""))
+        if index >= MONTHS - 12:
+            # Neue Gewohnheit im letzten Jahr, ohne Zufall: Unter „Sparpotenzial“ soll immer eine gestiegene Kategorie stehen.
+            lines += [(month.replace(day=4 + 13 * n + index * 5 % 9), 21.5 + (index * 7 + n * 4) % 12, "Konzertkasse Musterstadt", "Karten")
+                      for n in range(2)]
         if month.month == 12:
             # Jedes Jahr andere Läden, sonst sähe es nach einem jährlichen Vertrag aus.
             toys, jeweller = [("Spielwaren Kunterbunt", "Juwelier Sommer"), ("Holzspielzeug Linde", "Uhren Winter"),

@@ -211,11 +211,16 @@ def refresh(conn: sqlite3.Connection, today: date | None = None) -> dict:
                  "WHERE source = 'manual' AND status = 'ended' AND last_seen > ended_on")
     # Nicht mehr erkannte Vorschläge verschwinden; bestätigte Verträge bleiben stehen, außer ein selbst
     # angelegter hat ihre Umsätze übernommen. Sonst zählten im Forecast beide.
-    taken_over = {previous.get(r["id"]) for r in conn.execute(
-        "SELECT id FROM transactions WHERE recurring_id IN (SELECT id FROM recurring WHERE source = 'manual')")}
+    taken_over = {previous.get(r["id"]): r["recurring_id"] for r in conn.execute(
+        "SELECT id, recurring_id FROM transactions WHERE recurring_id IN (SELECT id FROM recurring WHERE source = 'manual') "
+        "ORDER BY booking_date, id")}
     for recurring_id, row in existing.items():
         if recurring_id in found:
             continue
+        if row["status"] in ("suggested", "active") and recurring_id in taken_over:
+            # Was dazu vorgemerkt war, gilt für den neuen Vertrag weiter, außer für ihn ist selbst etwas vorgemerkt.
+            conn.execute("UPDATE OR IGNORE savings_plans SET recurring_id = ? WHERE recurring_id = ?", (taken_over[recurring_id], recurring_id))
+            conn.execute("DELETE FROM savings_plans WHERE recurring_id = ?", (recurring_id,))
         if row["status"] == "suggested":
             conn.execute("DELETE FROM recurring WHERE id = ?", (recurring_id,))
         elif row["status"] == "active" and recurring_id in taken_over:

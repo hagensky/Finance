@@ -1,6 +1,7 @@
 """Demo aus der Oberfläche: getrennt von den echten Daten, mit Beispieldateien für jeden Import."""
 
 import gc
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,9 @@ from fastapi.testclient import TestClient
 
 from finanzen.app import create_app
 from finanzen.config import Config
+from finanzen.demo import load
+from finanzen.services import savings
+from finanzen.services.schedule import add_months
 
 
 @pytest.fixture
@@ -152,6 +156,15 @@ def test_savings_page_has_something_to_show(demo):
     assert {"category", "similar", "compare"} <= {f["kind"] for f in page["findings"]} and page["frequent"]
     assert [(p["name"], p["done"]) for p in page["plans"]["items"]] == [("FitWerk Studio", False), ("Café Morgenrot", False)]
     assert page["needs"]["optional"]["amount_cents"] > 0
+
+
+@pytest.mark.parametrize("month", range(24))
+def test_risen_category_shows_in_every_month(conn, month):
+    today = add_months(date(2026, 12, 1), month) + timedelta(days=month * 7 % 28)
+    load(conn, today)
+    page = savings.overview(conn, today)
+    assert "Kultur & Ausgehen" in [f["name"] for f in page["findings"] if f["kind"] == "category"]
+    assert {"similar", "compare"} <= {f["kind"] for f in page["findings"]} and page["frequent"]
 
 
 def test_every_listed_sample_exists(demo):

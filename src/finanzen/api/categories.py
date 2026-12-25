@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..services import enrich, marks, recurring, rules
+from ..services import enrich, marks, recurring, rules, savings
 from .deps import Db, TaxType, require, update_row
 
 router = APIRouter(prefix="/api", tags=["Kategorien und Regeln"])
@@ -91,6 +92,7 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
         target = require(conn, "categories", move_to, "Zielkategorie")
         if target["parent_id"] == category_id:
             raise HTTPException(422, "Die Zielkategorie würde als Unterkategorie mit gelöscht. Bitte eine andere wählen.")
+        savings.move_category(conn, category_id, move_to, date.today())
         for table in ("transactions", "transaction_splits", "rules", "recurring"):
             conn.execute(f"UPDATE {table} SET category_id = ? WHERE category_id = ?", (move_to, category_id))
         # Gibt es für die Zielkategorie im selben Monat schon einen saisonalen Posten, gilt der.
