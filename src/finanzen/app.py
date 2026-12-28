@@ -24,6 +24,7 @@ from .api import (
     goals,
     imports,
     orders,
+    plan,
     planning,
     receipts,
     review,
@@ -109,7 +110,7 @@ def create_app(config: Config) -> FastAPI:
     async def conflict(_: Request, __: sqlite3.IntegrityError) -> JSONResponse:
         return JSONResponse({"detail": "Die Änderung passt nicht zu den vorhandenen Daten."}, 409)
 
-    for module in (auth_routes, accounts, assets, transactions, receipts, orders, review, categories, tags, planning, savings, goals, imports, bank, system, demo_routes):
+    for module in (auth_routes, accounts, assets, transactions, receipts, orders, review, categories, tags, planning, savings, plan, goals, imports, bank, system, demo_routes):
         app.include_router(module.router)
 
     @app.get("/", include_in_schema=False)

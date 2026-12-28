@@ -14,6 +14,7 @@ import { Accounts } from "./pages/accounts.js";
 import { Imports } from "./pages/imports.js";
 import { Bank } from "./pages/bank.js";
 import { Categories } from "./pages/categories.js";
+import { Plan } from "./pages/plan.js";
 import { Goals } from "./pages/goals.js";
 import { Depot } from "./pages/depot.js";
 import { Loan } from "./pages/loan.js";
@@ -24,6 +25,7 @@ import { Tour } from "./tour.js";
 // [Adresse, Titel, Symbol, Komponente]
 const PAGES = [
   ["", "Übersicht", "home", Dashboard],
+  ["plan", "Mein Plan", "flag", Plan],
   ["umsaetze", "Umsätze", "list", Transactions],
   ["auswertung", "Auswertung", "chart", Reports],
   ["sparpotenzial", "Sparpotenzial", "idea", Savings],

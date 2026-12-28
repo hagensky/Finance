@@ -20,6 +20,7 @@ from .services import (
     ledger,
     marks,
     orders,
+    plan,
     receipts,
     recurring,
     review,
@@ -325,6 +326,7 @@ def load(conn: sqlite3.Connection, today: date | None = None) -> None:
         ("Neues Auto", 15_000_00, add_months(month_start(today), 26).isoformat(), ids[2], 3, db.now_iso())])
     recurring.refresh(conn, today)
     conn.execute("UPDATE recurring SET status = 'active' WHERE status = 'suggested' AND name NOT LIKE 'FitWerk%'")
+    _decide_plan(conn, today)
     # Zwei vorgemerkte Änderungen, eine frische und eine von vor drei Monaten, bei der sich schon etwas zeigt.
     earlier = add_months(month_start(today), -3) - timedelta(days=2)
     for name, column, limit, since in (("FitWerk", "recurring_id", None, today), ("Café Morgenrot", "payee_key", 25_00, earlier)):
@@ -341,6 +343,19 @@ def load(conn: sqlite3.Connection, today: date | None = None) -> None:
     conn.execute(
         """INSERT INTO bank_connections(name, provider, bank_code, url, login_name, created_at)
            VALUES ('DKB (simuliert)', 'demo', '12030000', 'https://demo.invalid', 'demo', ?)""", (db.now_iso(),))
+
+
+def _decide_plan(conn: sqlite3.Connection, today: date) -> None:
+    """„Mein Plan“: Fragen beantwortet, der Topf für freie Wünsche seit drei Monaten beschlossen, der Rest noch offen."""
+    since = add_months(today, -3)
+    goal = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM goals")}
+    plan.save_answers(conn, since, income_safe=True, dependants=False, reserve_goal_id=goal["Notgroschen"], reserve_cents=10_000_00,
+                      account_id=None, first_goal_id=goal["Neues Auto"])
+    plan.decide(conn, "pot", True, 500_00)
+    conn.execute("UPDATE plan_decisions SET decided_at = ?", (f"{since}T12:00:00+00:00",))
+    # Die letzte Reise ist aus dem Sparziel bezahlt.
+    conn.execute("""INSERT INTO pot_exclusions SELECT id FROM transactions
+                     WHERE counterparty IN ('Airbnb Lissabon', 'TAP Air Portugal Hotel', 'Restaurante Ribeira')""")
 
 
 class DemoConnector:

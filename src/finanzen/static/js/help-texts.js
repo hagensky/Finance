@@ -249,6 +249,24 @@ export const TOPICS = [
       "Sieht eine Zahl seltsam aus, liegt es meist an einer Umbuchung, die als Einnahme oder Ausgabe zählt. Klicke auf den Betrag und sieh nach.",
     ], to: [["auswertung", "Zur Auswertung"]], see: ["umbuchungen", "schlagwoerter-steuer"] },
 
+  { id: "mein-plan", group: "Auswerten und planen", title: "Mein Plan", pages: ["plan"], words: "berater strategie notgroschen rücklage schulden kredit zuerst sondertilgung topf woche dauerauftrag vermögen zehn jahre rente ruhestand entscheidung",
+    text: [
+      "Mein Plan sieht sich deinen ganzen Haushalt auf einmal an, wie es ein Finanzberater tun würde: Wie sicher stehst du da, was ist als Nächstes dran, und was wird daraus? Er braucht drei volle Monate mit Einnahmen und Ausgaben.",
+      { steps: [
+        "Beantworte die Fragen am Anfang. Wie viel Geld nur für Notfälle da ist, kann Finanzen nicht wissen. *Antworten ändern* findest du später bei der Rücklage.",
+        "Sieh dir die fünf Punkte an. Ein Klick zeigt bei jedem die Rechnung dahinter.",
+        "Entscheide der Reihe nach. *So machen* nimmt einen Vorschlag an, daneben steht, wie du ihn ablehnst. Beides lässt sich zurücknehmen.",
+        "Richte ein, was bei deiner Bank zu tun ist, zum Beispiel den Dauerauftrag. Finanzen überweist nichts, sieht aber an den Umsätzen, ob es läuft.",
+      ] },
+      { head: "In welcher Reihenfolge" },
+      "Zuerst ein Minus auf dem Konto ausgleichen, dann die Rücklage füllen, dann Ziele der nächsten zwölf Monate, dann Kredite, deren Zinsen mehr kosten, als Gespartes bringt, dann die übrigen Ziele und zuletzt das Depot. Kredite mit Zinsbindung bleiben außen vor, weil die Bank für vorzeitiges Tilgen viel verlangen kann. Was du schon regelmäßig ins Depot zahlst, läuft weiter.",
+      { head: "Der Topf für freie Wünsche" },
+      "Statt vieler Budgets gibt es eine Zahl für alles, was unter Sparpotenzial als verzichtbar gilt. Vorgeschlagen wird der Schnitt deiner sechs ruhigeren Monate, den hast du also schon geschafft. Die Übersicht zeigt, was *Diese Woche frei* ist. Bezahlst du etwas aus einem Sparziel, etwa die Reise, nimm es mit *Zählt nicht* heraus.",
+      { head: "Woher der Wert in zehn Jahren kommt" },
+      "Finanzen rechnet mit deinen heutigen Einnahmen und Preisen Monat für Monat weiter, einmal wie bisher und einmal mit deinen Entscheidungen. Offene Vorschläge sind eingerechnet, abgelehnte nicht. Den Wertzuwachs im Depot kennt niemand, du stellst ihn mit *Annahmen ändern* selbst ein. Es ist eine Rechnung, keine Vorhersage und keine Anlageberatung.",
+      "Einmal im Vierteljahr erinnert dich die Übersicht an einen kurzen Blick auf den Plan.",
+    ], to: [["plan", "Zu meinem Plan"], ["sparziele", "Zu den Sparzielen"]], see: ["sparpotenzial", "sparziele", "kredit"] },
+
   { id: "sparpotenzial", group: "Auswerten und planen", title: "Sparpotenzial nutzen", pages: ["sparpotenzial"], words: "sparen verschwenden trend mehr weniger teurer häufiger verzichtbar nötig abos kündigen vormerken",
     text: [
       "Oben steht, was dir im Monat bleibt und warum es mehr oder weniger ist als vor einem Jahr. Blaue Balken sind gut für dich, orange kosten dich mehr. Ein Klick auf eine Zeile zeigt den Verlauf und woran es liegt: an einem neuen Empfänger, an mehr Einkäufen oder an höheren Preisen.",
@@ -261,7 +279,7 @@ export const TOPICS = [
       "Ausgaben schwanken immer. Finanzen spricht erst von einem Trend, wenn die Veränderung größer ist als dein übliches Auf und Ab und auch gegenüber denselben Monaten im Vorjahr besteht. Dafür braucht es mindestens neun volle Monate. Ein einzelner teurer Einkauf ist kein Trend, er steht als *einmalig* dabei. Eine kleine Unsicherheit bleibt: Der Beginn ist geschätzt, und ab und zu ist es doch nur Zufall.",
       { head: "Woher die Vorschläge kommen" },
       "Aus deinen eigenen Zahlen, nicht aus Empfehlungen anderer. Bei gestiegenen Ausgaben ist es der halbe Weg zurück, bei Verzichtbarem der Schnitt deiner sechs günstigeren Monate. Was verzichtbar ist, legst du unter *Nötig oder verzichtbar?* fest. Kündigen musst du selbst beim Anbieter. Finanzen merkt, wenn nichts mehr abgebucht wird.",
-    ], to: [["sparpotenzial", "Zum Sparpotenzial"]], see: ["vertraege", "forecast"] },
+    ], to: [["sparpotenzial", "Zum Sparpotenzial"]], see: ["mein-plan", "vertraege", "forecast"] },
 
   { id: "forecast", group: "Auswerten und planen", title: "Den Forecast verstehen", pages: ["forecast"], words: "prognose vorhersage zukunft bandbreite warnschwelle was wäre wenn saisonal geplante zahlung bergab alltagskonten",
     text: [
@@ -303,7 +321,7 @@ export const TOPICS = [
       "Ein Sparziel verbindet einen Betrag mit dem Konto, auf dem das Geld liegt. Der Stand kommt direkt von dort, du musst nichts nachtragen.",
       { steps: ["*Sparziel anlegen*.", "Eintragen, wofür, wie viel und auf Wunsch bis wann.", "Das Konto wählen, am besten eines, das nur zum Sparen dient."] },
       "Mit einem Termin siehst du, wie viel du im Monat zurücklegen musst und ob es nach dem Forecast reicht. Liegen mehrere Ziele auf einem Konto, werden sie der Reihe nach gefüllt. Die Reihenfolge änderst du mit den Pfeilen.",
-    ], to: [["sparziele", "Zu den Sparzielen"]], see: ["forecast", "konten"] },
+    ], to: [["sparziele", "Zu den Sparzielen"]], see: ["mein-plan", "forecast", "konten"] },
 
   { id: "depot", group: "Auswerten und planen", title: "Depot führen", pages: ["depot"], words: "aktien fonds etf wertpapiere kurs gewinn verlust kaufwert isin",
     text: [
@@ -318,7 +336,7 @@ export const TOPICS = [
       { steps: ["Unter *Konten* ein Konto der Art „Kredit“ anlegen und die heutige Restschuld eintragen.", "Auf der Seite des Kredits Sollzins und Rate eintragen. Den *Sollzins im Jahr* findest du im Vertrag, der effektive Jahreszins ist etwas anderes.", "Auf Wunsch das Ende der Zinsbindung ergänzen."] },
       "Unter *Was wäre, wenn …* probierst du aus, was eine Sondertilgung bringt oder wie sich ein anderer Zins nach der Zinsbindung auswirkt.",
       "Die Rate vom Girokonto zählt als Ausgabe unter „Kreditraten & Zinsen“ oder „Baufinanzierung“. Die Restschuld sinkt nach dem Plan von selbst. Bestätige sie einmal im Jahr mit dem Kontoauszug des Kredits.",
-    ], to: [["konten", "Zu den Konten"]], see: ["konten", "forecast"] },
+    ], to: [["konten", "Zu den Konten"]], see: ["mein-plan", "konten", "forecast"] },
 
   // --- Sicherheit -------------------------------------------------------------------------------------
   { id: "sicherung", group: "Sicherheit", title: "Sichern, wiederherstellen, umziehen", pages: [], early: true, words: "backup einspielen neuer rechner umzug usb-stick wiederherstellen zurücksetzen älterer stand",
@@ -379,6 +397,7 @@ export const TERMS = {
   frei: ["Frei verfügbar", "Regelmäßige Einnahmen minus feste Ausgaben und regelmäßiges Sparen. Davon bezahlst du alles, was schwankt: Einkäufe, Tanken, Freizeit."],
   kaufwert: ["Kaufwert", "Was du für deine Wertpapiere insgesamt bezahlt hast. Der Unterschied zum heutigen Wert ist dein Gewinn oder Verlust."],
   zinsbindung: ["Zinsbindung", "So lange gilt der vereinbarte Zinssatz. Danach verhandelst du für den Rest neu, dann kann die Rate steigen oder sinken."],
+  topf: ["Freie Wünsche", "Alles, was unter „Nötig oder verzichtbar?“ als verzichtbar gilt, ohne Verträge. Was aus einem Sparziel bezahlt ist, etwa eine Reise, nimmst du mit „Zählt nicht“ heraus."],
   verzichtbar: ["Verzichtbar", "Ausgaben, über die du frei entscheiden kannst, etwa Restaurants. Das ist kein Urteil. Es hilft nur zu sehen, wo Spielraum ist."],
 };
 

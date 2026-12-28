@@ -8,6 +8,7 @@ import {
 
 import { contractName } from "./contracts.js";
 import { GoalLine } from "./goals.js";
+import { PlanCard } from "./plan.js";
 import { NewCategoryNotice } from "./review.js";
 import { SavingsCard } from "./savings.js";
 import { FirstSteps } from "./steps.js";
@@ -22,6 +23,7 @@ export function Dashboard({ params }) {
     ${board.first_steps && html`<${FirstSteps} steps=${board.first_steps} reload=${reload} />`}
     <${Notices} board=${board} reload=${reload} />
     <div class="grid">
+      <${PlanCard} />
       <${NetWorthCard} board=${board} />
       <${PaceCard} />
       <${UpcomingCard} items=${board.upcoming} />

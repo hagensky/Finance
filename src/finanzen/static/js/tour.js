@@ -12,6 +12,8 @@ export const STATIONS = [
   { page: "auswertung", target: "auswertung", topic: "auswertung", title: "Wohin das Geld geht", text: "Alle Kategorien über die Monate. Eine Zeile zeigt ihren Verlauf, ein Betrag die Umsätze dahinter. Oben wechselst du zu Jahresvergleich, Schlagwörtern und Steuer." },
   { page: "vertraege", target: "vertraege", topic: "vertraege", title: "Verträge", text: "Regelmäßige Zahlungen erkennt Finanzen von selbst. Mit „Bearbeiten“ trägst du zum Beispiel eine Kündigungsfrist ein und wirst rechtzeitig erinnert." },
   { page: "forecast", target: "was-waere-wenn", topic: "forecast", title: "Der Forecast und „Was wäre, wenn …“", text: "Der Forecast rechnet weiter, wie es bisher lief. Verschiebe hier einen Regler und sieh, wie sich die Linie darüber verändert. Gespeichert wird davon nichts." },
+  { page: "sparpotenzial", target: "veraenderung", topic: "sparpotenzial", title: "Was sich verändert hat und warum", text: "Bleibt weniger übrig als vor einem Jahr, steht hier, woran es liegt. Klicke auf eine Zeile, um den Verlauf zu sehen. Darunter folgen höchstens drei Vorschläge, was du tun kannst." },
+  { page: "plan", target: "entscheidungen", topic: "mein-plan", title: "Mein Plan", text: "Das große Bild: wo du stehst, was als Nächstes zu entscheiden ist und was in zehn Jahren daraus wird. Klicke auf „Beträge anzeigen“ oder nimm einen Vorschlag an und sieh, wie sich die Rechnung darunter ändert." },
   { page: "einstellungen", target: "sicherungen", topic: "sicherung", title: "Sichern", text: "Lade ab und zu eine Sicherung herunter und lege sie auf einen USB-Stick. Geht der Rechner kaputt, ist sie deine einzige Kopie." },
 ];
 

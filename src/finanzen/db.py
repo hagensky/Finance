@@ -566,6 +566,30 @@ MIGRATIONS: list[str] = [
     -- Frühere Antworten nennen ihre Empfänger noch mit dem kurzen Schlüssel. Zurücknehmen lassen sie sich weiterhin.
     UPDATE assignment_log SET changes = json_set(changes, '$.short_keys', json('true')) WHERE kind = 'answer';
     """,
+    # 14 – „Mein Plan“. Gespeichert ist nur, was der Benutzer beantwortet und entschieden hat. Gerechnet wird bei jedem Aufruf neu.
+    """
+    CREATE TABLE plan (
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        reserve_goal_id INTEGER REFERENCES goals(id) ON DELETE SET NULL,  -- Geld für Notfälle, immer ein Sparziel
+        first_goal_id   INTEGER REFERENCES goals(id) ON DELETE SET NULL,  -- das wichtigste Ziel danach
+        income_safe     INTEGER NOT NULL,
+        dependants      INTEGER NOT NULL,
+        growth_permille INTEGER NOT NULL DEFAULT 30 CHECK (growth_permille BETWEEN 0 AND 100),  -- über der Preissteigerung
+        rest_to_depot   INTEGER,  -- NULL: nur, wenn es ein Depot gibt
+        stop_year       INTEGER,  -- ab wann nicht mehr gearbeitet wird
+        pension_cents   INTEGER NOT NULL DEFAULT 0 CHECK (pension_cents >= 0),
+        created_at      TEXT NOT NULL,
+        checked_at      TEXT NOT NULL  -- letzter Blick auf den ganzen Plan
+    );
+    CREATE TABLE plan_decisions (
+        kind         TEXT PRIMARY KEY,
+        accepted     INTEGER NOT NULL,
+        amount_cents INTEGER CHECK (amount_cents >= 0),
+        decided_at   TEXT NOT NULL
+    ) WITHOUT ROWID;
+    -- Zählt nicht zu den freien Wünschen, etwa die Reise, die aus einem Sparziel bezahlt ist.
+    CREATE TABLE pot_exclusions (transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE);
+    """,
 ]
 
 

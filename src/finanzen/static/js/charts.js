@@ -281,6 +281,13 @@ export function Waterfall({ rows, active, onSelect }) {
   })}</div>`;
 }
 
+/** Wie sich ein Betrag aufteilt, eine Zeile je Fall. rows: [{label, hint, parts: [{name, cents, color}]}], color: Klasse aus app.css */
+export const Shares = ({ rows }) => html`<div class="legend share-legend">${rows[0].parts.filter((p) => p.cents > 0).map((p) => html`<span key=${p.name}><i class=${`share ${p.color}`}></i>${p.name}</span>`)}</div><div class="shares">${rows.map((row) => {
+  const total = row.parts.reduce((sum, p) => sum + p.cents, 0);
+  return html`<div class="share-label" key=${`l${row.label}`}><strong>${row.label}</strong>${row.hint && html`<span class="hint">${row.hint}</span>`}</div>
+    <div class="share-bar" key=${row.label}>${row.parts.filter((p) => p.cents > 0).map((p) => html`<div key=${p.name} class=${`share ${p.color}`} style=${`flex:${p.cents / total} 1 0`} title=${`${p.name}: ${eur0(p.cents)}`}><div><span>${p.name}</span><strong>${eur0(p.cents)}</strong></div></div>`)}</div>`;
+})}</div>`;
+
 /** Füllstand eines Budgets. Der Strich zeigt, wie weit der Monat ist. */
 export function Meter({ spent, limit, progress }) {
   const ratio = spent / limit;

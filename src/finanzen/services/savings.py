@@ -266,13 +266,19 @@ class _GoalEffect:
     def __init__(self, conn: sqlite3.Connection, today: date) -> None:
         self.name, self.missing, self.monthly = None, 0, 0
         overview = goals.overview(conn, today)
+        chosen = conn.execute("SELECT first_goal_id FROM plan").fetchone()
         for account in overview["accounts"]:
             total = 0
             for goal in (g for g in overview["goals"] if g["account_id"] == account["account_id"]):
                 total += goal["amount_cents"]
                 missing = total - account["balance_cents"]
-                # Das Ziel, auf das am längsten gespart wird, hat am meisten davon.
-                if goal["missing_cents"] and account["monthly_cents"] > 0 and missing * self.monthly >= self.missing * account["monthly_cents"]:
+                if not goal["missing_cents"] or account["monthly_cents"] <= 0:
+                    continue
+                if chosen and goal["id"] == chosen["first_goal_id"]:
+                    self.name, self.missing, self.monthly = goal["name"], missing, account["monthly_cents"]
+                    return
+                # Ohne wichtigstes Ziel: Das, auf das am längsten gespart wird, hat am meisten davon.
+                if missing * self.monthly >= self.missing * account["monthly_cents"]:
                     self.name, self.missing, self.monthly = goal["name"], missing, account["monthly_cents"]
 
     def earlier(self, extra_cents: int) -> int:

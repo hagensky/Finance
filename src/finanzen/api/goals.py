@@ -24,7 +24,7 @@ class GoalOrder(BaseModel):
     ids: list[int] = Field(max_length=500)
 
 
-def _check_account(conn, account_id: int) -> None:
+def check_account(conn, account_id: int) -> None:
     if require(conn, "accounts", account_id, "Konto")["type"] in ("credit_card", "loan"):
         raise HTTPException(422, "Auf Kreditkarten und Kreditkonten lässt sich nicht sparen. Bitte ein anderes Konto wählen.")
 
@@ -36,7 +36,7 @@ def list_goals(conn: Db) -> dict:
 
 @router.post("/goals", status_code=201)
 def create_goal(body: GoalIn, conn: Db) -> dict:
-    _check_account(conn, body.account_id)
+    check_account(conn, body.account_id)
     return {"id": conn.execute(
         """INSERT INTO goals(name, amount_cents, target_date, account_id, position, created_at)
            VALUES (:name, :amount_cents, :target_date, :account_id,
@@ -49,7 +49,7 @@ def update_goal(goal_id: int, body: GoalIn, conn: Db) -> dict:
     current = require(conn, "goals", goal_id, "Sparziel")
     values = body.model_dump(mode="json")
     if body.account_id != current["account_id"]:
-        _check_account(conn, body.account_id)
+        check_account(conn, body.account_id)
         values["position"] = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM goals WHERE account_id = ?",
                                           (body.account_id,)).fetchone()[0]
     update_row(conn, "goals", goal_id, values)
@@ -66,6 +66,7 @@ def order_goals(body: GoalOrder, conn: Db) -> dict:
 @router.delete("/goals/{goal_id}")
 def delete_goal(goal_id: int, conn: Db) -> dict:
     conn.execute("DELETE FROM goals WHERE id = ?", (goal_id,))
+    conn.execute("DELETE FROM plan_decisions WHERE kind = ?", (f"date:{goal_id}",))
     return {"ok": True}
 
 
