@@ -345,8 +345,8 @@ function OutlookCard({ data, onEdit }) {
     const there = x.wealth_cents + x.debt_cents, debts = x.debt_cents > 0;
     const owed = debts ? ` und noch ${thousand(x.debt_cents)} Schulden offen` : "";
     if (there <= 0) return `wäre dann nichts mehr da${owed}`;
-    const long = x.years == null ? "länger als 60 Jahre" : count(x.years, "Jahr", "Jahre");
-    return `wären dann ${thousand(there)} da${owed}. ${x.monthly_cents ? `Bei ${eur0(x.monthly_cents)} Entnahme im Monat${r.pension_cents ? " zusätzlich zur Rente" : ""}${debts ? " und den Kreditraten" : ""} reicht das ${long}`
+    const long = x.years == null ? "länger als 60 Jahre" : x.years ? count(x.years, "Jahr", "Jahre") : "nicht einmal ein Jahr";
+    return `wären dann ${thousand(there)} da${owed}. ${x.monthly_cents ? `Bei ${eur0(x.monthly_cents)} Entnahme im Monat${r.pension_cents ? " zusätzlich zur Rente" : ""} reicht das ${long}${debts ? ", die Kreditraten eingerechnet" : ""}`
       : debts ? `Die Rente deckt deine Ausgaben ohne die Kreditraten. Mit ihnen reicht das ${long}` : "Die Rente deckt deine Ausgaben schon allein"}`;
   };
   return html`<${ChartCard} class="outlook-card" title=${gain >= 100000 ? `In zehn Jahren rund ${thousand(gain)} mehr` : "Was in zehn Jahren daraus wird"} subtitle=${`${assume}${data.open.length + data.more ? " Noch offene Vorschläge sind eingerechnet." : ""}`}
