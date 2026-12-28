@@ -480,6 +480,43 @@ MIGRATIONS: list[str] = [
         CHECK (limit_cents IS NOT NULL OR recurring_id IS NOT NULL)
     );
     """,
+    # 9 – Kategorien „Vermietung“ und „Selbständigkeit“
+    """
+    -- Eine neue Datenbank ist hier noch leer, dort legt seed.py alle Standardkategorien an.
+    -- Wer schon eine eigene Kategorie dafür hat, behält sie so, wie sie ist.
+    INSERT INTO categories(slug, name, kind, sort_order)
+        SELECT 'rental', 'Vermietung', 'expense',
+               COALESCE((SELECT sort_order - 5 FROM categories WHERE slug = 'cash'),
+                        (SELECT MAX(sort_order) + 1 FROM categories WHERE kind = 'expense'), 0)
+         WHERE EXISTS (SELECT 1 FROM categories)
+           AND NOT EXISTS (SELECT 1 FROM categories WHERE kind = 'expense' AND fold(name) LIKE '%vermiet%');
+    INSERT INTO categories(slug, name, parent_id, kind, sort_order)
+        SELECT n.column1, n.column2, p.id, 'expense', p.sort_order
+          FROM categories p, (VALUES
+            ('rental_repairs', 'Sanierung & Reparaturen'),
+            ('rental_utilities', 'Hausgeld & Nebenkosten'),
+            ('rental_admin', 'Verwaltung'),
+            ('rental_finance', 'Finanzierung'),
+            ('rental_other', 'Sonstiges zur Vermietung')) n
+         WHERE p.slug = 'rental';
+
+    INSERT INTO categories(slug, name, kind, sort_order)
+        SELECT 'business', 'Selbständigkeit', 'expense',
+               COALESCE((SELECT sort_order - 4 FROM categories WHERE slug = 'cash'),
+                        (SELECT MAX(sort_order) + 1 FROM categories WHERE kind = 'expense'), 0)
+         WHERE EXISTS (SELECT 1 FROM categories)
+           AND NOT EXISTS (SELECT 1 FROM categories WHERE kind = 'expense' AND fold(name) LIKE '%selbst%ndig%');
+    INSERT INTO categories(slug, name, parent_id, kind, sort_order)
+        SELECT n.column1, n.column2, p.id, 'expense', p.sort_order
+          FROM categories p, (VALUES
+            ('business_education', 'Weiterbildung'),
+            ('business_equipment', 'Arbeitsmittel & Software'),
+            ('business_office', 'Büro & Telefon'),
+            ('business_travel', 'Fahrten & Reisen'),
+            ('business_insurance', 'Versicherungen & Beiträge'),
+            ('business_other', 'Sonstiges zur Selbständigkeit')) n
+         WHERE p.slug = 'business';
+    """,
 ]
 
 

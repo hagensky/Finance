@@ -77,6 +77,22 @@ EXPENSE = [
         ("loan", "Kreditraten & Zinsen"),
         ("taxes", "Steuern & Abgaben"),
     ]),
+    # Diese beiden ergänzt Migration 9 auch in vorhandenen Datenbanken.
+    ("rental", "Vermietung", [
+        ("rental_repairs", "Sanierung & Reparaturen"),
+        ("rental_utilities", "Hausgeld & Nebenkosten"),
+        ("rental_admin", "Verwaltung"),
+        ("rental_finance", "Finanzierung"),
+        ("rental_other", "Sonstiges zur Vermietung"),
+    ]),
+    ("business", "Selbständigkeit", [
+        ("business_education", "Weiterbildung"),
+        ("business_equipment", "Arbeitsmittel & Software"),
+        ("business_office", "Büro & Telefon"),
+        ("business_travel", "Fahrten & Reisen"),
+        ("business_insurance", "Versicherungen & Beiträge"),
+        ("business_other", "Sonstiges zur Selbständigkeit"),
+    ]),
     ("cash", "Bargeld", []),
     ("other_expense", "Sonstige Ausgaben", []),
 ]

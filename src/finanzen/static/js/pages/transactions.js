@@ -205,11 +205,15 @@ export function TransactionForm({ onClose, onSaved, accountId }) {
     <${FormError} error=${error} /><//>`;
 }
 
+// Hauptkategorien, zu denen ein Steuer-Merker gehört. Er wird nur angeboten, nie von selbst gesetzt.
+const TAX_BY_CATEGORY = { rental: "rental", business: "business" };
+
 const marksOf = (tx) => ({ tags: tx.tags, tax_type: tx.tax_type || "", tax_amount_cents: tx.tax_amount_cents == null ? null : Math.abs(tx.tax_amount_cents) });
 const sameMarks = (a, b) => JSON.stringify([a.tags, a.tax_type, a.tax_amount_cents]) === JSON.stringify([b.tags, b.tax_type, b.tax_amount_cents]);
 const partsOf = (tx) => tx.splits.map(({ category_id, amount_cents, note }) => ({ category_id, amount_cents, note }));
 
 function Detail({ tx, onClose, refresh, setCategory }) {
+  const { categories, taxTypes } = useStore();
   const manual = tx.source === "manual";
   const { values, field, check, patch } = useForm({
     note: tx.note, excluded: Boolean(tx.excluded), booking_date: tx.booking_date, amount_cents: tx.amount_cents, counterparty: tx.counterparty, purpose: tx.purpose,
@@ -269,6 +273,9 @@ function Detail({ tx, onClose, refresh, setCategory }) {
       toast("Umsatz gelöscht.");
     } catch (e) { toast(e.message, { kind: "error" }); }
   };
+  const main = categories.find((c) => c.id === tx.category_id);
+  const group = main && (categories.find((c) => c.id === main.parent_id) || main);
+  const fitting = !values.tax_type && !splitting && taxTypes.find((t) => t.id === TAX_BY_CATEGORY[group?.slug]);
   const facts = [
     ["Konto", tx.account_name], ["Buchung", dateDe(tx.booking_date)], ["Wertstellung", tx.value_date && tx.value_date !== tx.booking_date && dateDe(tx.value_date)],
     ["Gebucht über", tx.merchant && tx.counterparty],
@@ -300,7 +307,8 @@ function Detail({ tx, onClose, refresh, setCategory }) {
       <div class="row spread"><button type="button" class="small" onClick=${() => setParts([...parts, { category_id: null, amount_cents: rest || null, note: "" }])}><${Icon} name="plus" />Teil hinzufügen</button>
         <span class="muted">${rest === 0 ? "Geht auf" : html`Rest ${eur(rest * sign)}${" "}<button type="button" class="link" onClick=${() => setPart(parts.length - 1, { amount_cents: (parts[parts.length - 1].amount_cents || 0) + rest })}>dem letzten Teil zuschlagen</button>`}</span></div></div>`}
     <${TagInput} value=${values.tags} onChange=${(tags) => patch({ tags })} />
-    <div class="form-grid"><${Field} label="Steuer" class=${values.tax_type ? "" : "full"}><${TaxSelect} value=${values.tax_type} onChange=${(v) => patch({ tax_type: v })} /><//>
+    <div class="form-grid"><${Field} label="Steuer" class=${values.tax_type ? "" : "full"}><${TaxSelect} value=${values.tax_type} onChange=${(v) => patch({ tax_type: v })} />
+        ${fitting && html`<span class="hint">Passt zur Kategorie: <button type="button" class="link" onClick=${() => patch({ tax_type: fitting.id })}>„${fitting.name}“ übernehmen</button></span>`}<//>
       ${values.tax_type && html`<${Field} label="Davon steuerlich relevant" hint="Leer lassen für den ganzen Betrag."><${MoneyInput} placeholder=${eur(Math.abs(total)).replace(/\s?€/, "")} value=${values.tax_amount_cents} onChange=${(v) => patch({ tax_amount_cents: v })} /><//>`}</div>
     <${Receipts} transactionId=${tx.id} items=${receipts} onChange=${() => Promise.all([reloadReceipts(), refresh()])} />
     <${Field} label="Notiz"><textarea ...${field("note")}></textarea><//>

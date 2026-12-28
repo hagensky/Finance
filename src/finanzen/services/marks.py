@@ -16,6 +16,7 @@ from . import receipts, rules
 
 TAX_TYPES = {
     "work": "Werbungskosten & Arbeitsmittel",
+    "business": "Betriebsausgaben (Selbständigkeit)",
     "craftsmen": "Handwerkerleistungen",
     "household": "Haushaltsnahe Dienstleistungen",
     "donations": "Spenden & Mitgliedsbeiträge",

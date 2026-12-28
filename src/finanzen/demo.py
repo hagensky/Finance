@@ -87,8 +87,12 @@ def _giro(today: date, rng: random.Random) -> list[RawTransaction]:
         if month.month == 3:
             add(_due(month, 11), -100.00, "Tierheim Musterstadt e. V.", "Spende", "Überweisung")
             add(_due(month, 19), -357.00, "Sanitär Beispiel GmbH", "Rechnung 2207 Reparatur Therme", "Überweisung")
+        if month.month == 5:
+            add(_due(month, 7), -486.00, "Malerbetrieb Muster", "Rechnung 318 vermietete Wohnung Streichen", "Überweisung")
         if month.month == 9:
             add(_due(month, 8), -149.00, "Akademie Beispiel", "Online-Kurs Projektleitung", "Überweisung")
+        if month.month == 2:
+            add(_due(month, 16), -119.00, "Fachverlag Beispiel", "Fachbuch Kundengewinnung Nebentätigkeit", "Überweisung")
         for shop, _, low, high in PAYPAL_SHOPS:
             if rng.random() < 0.3:
                 add(_due(month, rng.randint(4, 26)), -rng.uniform(low, high), "PayPal Europe S.a.r.l. et Cie S.C.A",
@@ -245,6 +249,11 @@ def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
         conn.execute("UPDATE transactions SET note = 'Nur Arbeitskosten und Anfahrt' WHERE id = ?", (tx_id,))
     for tx_id in ids("Akademie Beispiel"):
         marks.set_tax(conn, tx_id, "work", None)
+    for name, slug, tax_type in (("Malerbetrieb Muster", "rental_repairs", "rental"), ("Fachverlag Beispiel", "business_education", "business")):
+        for tx_id in ids(name):
+            conn.execute("UPDATE transactions SET category_id = (SELECT id FROM categories WHERE slug = ?), category_source = 'manual' WHERE id = ?",
+                         (slug, tx_id))
+            marks.set_tax(conn, tx_id, tax_type, None)
     for tx_id in ids("Akademie Beispiel", "Sanitär Beispiel GmbH"):
         tx = conn.execute("SELECT counterparty, booking_date, amount_cents FROM transactions WHERE id = ?", (tx_id,)).fetchone()
         day, amount = date.fromisoformat(tx["booking_date"]), abs(tx["amount_cents"])
