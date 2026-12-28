@@ -76,6 +76,7 @@ def test_growth_and_empty_account():
 
 def test_how_long_money_lasts():
     assert projection.lasts(10_000_00, 2_000_00, 1_000_00, 0) == 12
+    assert projection.lasts(-5_000_00, 8_000_00, 1_000_00, 0) == 3
     assert projection.lasts(0, 100_000_00, 100_00, 30) is None and projection.lasts(0, 0, 0, 0) is None
 
 
@@ -273,6 +274,47 @@ def test_loan_rate_counts_once(conn, home):
     result = plan.overview(conn, TODAY)
     assert (result["month"]["contracts_cents"], result["month"]["rates_cents"]) == (1_000_00, 0)
     assert check(result, "debts")["level"] == "open" and check(result, "debts")["unknown"][0]["cents"] == 5_000_00
+
+
+def test_one_off_amounts_do_not_repeat(conn, home):
+    before = plan.overview(conn, TODAY)["month"]
+    ingest.ingest(conn, home["giro"], statement(
+        tx("2026-08-11", -15_000, "Autohaus Muster"), tx("2026-05-04", 20_000, "Alex Beispiel", "Erbe"), tx("2026-07-20", -900, "Werkstatt Muster")), "csv", "t")
+    after = plan.overview(conn, TODAY)
+    # Die Werkstatt zählt, so etwas kommt immer wieder vor.
+    assert after["month"] == before | {"everyday_cents": before["everyday_cents"] + 75_00, "expense_cents": before["expense_cents"] + 75_00,
+                                       "free_cents": before["free_cents"] - 75_00}
+    assert sorted((o["name"], o["cents"], o["month"]) for o in check(after, "month")["once"]) == [
+        ("Alex Beispiel", 20_000_00, "2026-05"), ("Autohaus Muster", -15_000_00, "2026-08")]
+    # Kommt so etwas jedes Jahr, gehört es dazu.
+    ingest.ingest(conn, home["giro"], statement(tx("2025-12-11", -12_000, "Autohaus Muster")), "csv", "t")
+    assert len(check(plan.overview(conn, TODAY), "month")["once"]) == 1
+
+
+def test_when_money_is_missing_every_month(conn, home):
+    answer(conn, home, income_safe=False)
+    ledger.set_anchor(conn, home["giro"], TODAY, 500_00, "manual")
+    conn.execute("UPDATE recurring SET amount_cents = 130000 WHERE amount_cents > 200000")
+    result = plan.overview(conn, TODAY)
+    # Es fehlen 96,50 Euro. Ein kleinerer Topf gleicht das aus, alles andere braucht Geld, das nicht da ist.
+    assert result["month"]["free_cents"] == -96_50 and check(result, "month")["level"] == "bad"
+    [pot] = result["open"]
+    assert (pot["kind"], pot["suggested_cents"], pot["effect_cents"]) == ("pot", 120_00, 100_00)
+    # Das Konto reicht für das neue Auto nicht, auch wenn der Dauerauftrag bisher lief.
+    assert result["drift"]["goals"][home["Neues Auto"]] is None
+    plan.decide(conn, "pot", True, 120_00)
+    assert "reserve" in [s["kind"] for s in plan.overview(conn, TODAY)["open"]]
+    conn.execute("DELETE FROM plan_decisions")
+    conn.execute("UPDATE recurring SET amount_cents = 110000 WHERE amount_cents = 130000")
+    result = plan.overview(conn, TODAY)
+    assert [s["kind"] for s in result["open"]] == ["balance", "pot"] and result["more"] == 0
+    assert (result["open"][0]["missing_cents"], result["open"][0]["after_cents"]) == (296_50, 236_50)
+
+
+def test_rate_without_a_loan_is_pointed_out(conn, home):
+    conn.execute("DELETE FROM accounts WHERE id = ?", (home["loan"],))
+    debts = check(plan.overview(conn, TODAY), "debts")
+    assert debts["level"] == "open" and [(u["name"], u["cents"]) for u in debts["unlinked"]] == [("Musterbank", 200_00)]
 
 
 def test_retirement(conn, home):

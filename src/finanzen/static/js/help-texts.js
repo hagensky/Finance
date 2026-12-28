@@ -251,7 +251,7 @@ export const TOPICS = [
 
   { id: "mein-plan", group: "Auswerten und planen", title: "Mein Plan", pages: ["plan"], words: "berater strategie notgroschen rücklage schulden kredit zuerst sondertilgung topf woche dauerauftrag vermögen zehn jahre rente ruhestand entscheidung",
     text: [
-      "Mein Plan sieht sich deinen ganzen Haushalt auf einmal an, wie es ein Finanzberater tun würde: Wie sicher stehst du da, was ist als Nächstes dran, und was wird daraus? Er braucht drei volle Monate mit Einnahmen und Ausgaben.",
+      "Mein Plan sieht sich deinen ganzen Haushalt auf einmal an, wie es ein Finanzberater tun würde: Wie sicher stehst du da, was ist als Nächstes dran, und was wird daraus? Er braucht sechs volle Monate mit Einnahmen und Ausgaben.",
       { steps: [
         "Beantworte die Fragen am Anfang. Wie viel Geld nur für Notfälle da ist, kann Finanzen nicht wissen. *Antworten ändern* findest du später bei der Rücklage.",
         "Sieh dir die fünf Punkte an. Ein Klick zeigt bei jedem die Rechnung dahinter.",
@@ -263,7 +263,7 @@ export const TOPICS = [
       { head: "Der Topf für freie Wünsche" },
       "Statt vieler Budgets gibt es eine Zahl für alles, was unter Sparpotenzial als verzichtbar gilt. Vorgeschlagen wird der Schnitt deiner sechs ruhigeren Monate, den hast du also schon geschafft. Die Übersicht zeigt, was *Diese Woche frei* ist. Bezahlst du etwas aus einem Sparziel, etwa die Reise, nimm es mit *Zählt nicht* heraus.",
       { head: "Woher der Wert in zehn Jahren kommt" },
-      "Finanzen rechnet mit deinen heutigen Einnahmen und Preisen Monat für Monat weiter, einmal wie bisher und einmal mit deinen Entscheidungen. Offene Vorschläge sind eingerechnet, abgelehnte nicht. Den Wertzuwachs im Depot kennt niemand, du stellst ihn mit *Annahmen ändern* selbst ein. Es ist eine Rechnung, keine Vorhersage und keine Anlageberatung.",
+      "Finanzen rechnet mit deinen heutigen Einnahmen und Preisen Monat für Monat weiter, einmal wie bisher und einmal mit deinen Entscheidungen. Offene Vorschläge sind eingerechnet, abgelehnte nicht. Den Wertzuwachs im Depot kennt niemand, du stellst ihn mit *Annahmen ändern* selbst ein. Sehr große Beträge, die nur einmal vorkamen, etwa ein Autokauf oder ein Erbe, zählen nicht zum typischen Monat. Es ist eine Rechnung, keine Vorhersage und keine Anlageberatung.",
       "Einmal im Vierteljahr erinnert dich die Übersicht an einen kurzen Blick auf den Plan.",
     ], to: [["plan", "Zu meinem Plan"], ["sparziele", "Zu den Sparzielen"]], see: ["sparpotenzial", "sparziele", "kredit"] },
 

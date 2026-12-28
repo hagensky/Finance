@@ -313,7 +313,7 @@ button.waterfall-row:hover, .waterfall-row.active { background: var(--hover); }
 .difference i { position: absolute; top: 2px; height: 14px; border-radius: 3px; }
 .band-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--muted-series); opacity: 0.3; }
 .chart .usual { fill: var(--muted-series); opacity: 0.18; } .chart .marker { stroke: var(--text); stroke-dasharray: 3 3; }
-.stack-large { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.stack-large { container: plan / inline-size; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .checks, .decisions { list-style: none; padding: 0; margin: 0; }
 .checks li { border-top: 1px solid var(--border); }
 .checks li > button { display: grid; grid-template-columns: 118px 150px minmax(0, 1fr) 16px; gap: 12px; align-items: start; width: calc(100% + 16px); margin: 0 -8px; padding: 11px 8px; border: 0; background: none; text-align: left; font-weight: 400; white-space: normal; }
@@ -328,16 +328,19 @@ button.waterfall-row:hover, .waterfall-row.active { background: var(--hover); }
 .share > div { padding: 7px 10px; line-height: 1.35; white-space: nowrap; } .share span, .share strong { display: block; overflow: hidden; text-overflow: ellipsis; }
 .share-legend { display: none; }
 .share.fixed { background: var(--grid); } .share.rates { background: color-mix(in srgb, var(--muted-series) 62%, var(--surface)); } .share.wishes { background: var(--series-2); color: #191919; } .share.future { background: var(--accent); color: #fff; }
-@container (max-width: 62px) { .share > div { display: none; } }
+@container (max-width: 66px) { .share > div { padding: 15px 5px; } .share span { display: none; } }
+@container (max-width: 52px) { .share > div { display: none; } }
 .decisions li { display: grid; grid-template-columns: 30px minmax(0, 1fr) 170px; gap: 16px; padding: 16px 0; border-top: 1px solid var(--border); }
 .decisions h3 { font-size: 15px; margin: 3px 0 5px; } .decisions .hint { margin-top: 5px; } .decisions .row { margin-top: 11px; gap: 6px; }
 .step { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 640; }
 .decision-effect { text-align: right; } .decision-effect strong { display: block; font-size: 20px; } .decision-effect span { color: var(--text-secondary); font-size: 13px; }
 .decided-title { margin: 14px 0 4px; }
 .questions .field-label { font-weight: 500; } .questions .field { justify-items: start; } .questions .form-grid .field { justify-items: stretch; } .suggestion { background: var(--sunken); border-radius: 8px; padding: 8px 12px; justify-content: space-between; }
-.two.outlook, .two.pot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 28px; align-items: start; } .two.pot { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
+.two.outlook, .two.pot { display: grid; grid-template-columns: minmax(350px, 1fr) minmax(0, 1.5fr); gap: 28px; align-items: start; } .two.pot { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
 .outlook-later { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .skipped .grow, .skipped .num { color: var(--text-secondary); text-decoration: line-through; }
+@container plan (max-width: 800px) { .two.outlook { grid-template-columns: minmax(0, 1fr); } .share-legend { display: flex; } }
+@container plan (max-width: 600px) { .two.pot { grid-template-columns: minmax(0, 1fr); } }
 .week-line { display: flex; gap: 8px 22px; align-items: center; flex-wrap: wrap; }
 .levers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .lever { display: flex; flex-direction: column; gap: 6px; } .lever h3 { font-size: 15px; } .lever .row { margin-top: auto; padding-top: 8px; gap: 6px; }
@@ -467,9 +470,9 @@ input.help-search { max-width: 560px; }
   .grid > * { grid-column: 1 / -1; } .form-grid, .scenario, .stats.three { grid-template-columns: 1fr; }
   .tx-table .col-account { display: none; }
   .waterfall { grid-template-columns: max-content minmax(60px, 1fr) max-content; } .waterfall-note { grid-column: 1 / -1; margin-top: -6px; padding-bottom: 6px; } .waterfall-note:empty { display: none; }
-  .detail .two, .two.outlook, .two.pot { grid-template-columns: minmax(0, 1fr); }
+  .detail .two { grid-template-columns: minmax(0, 1fr); }
   .checks li > button { grid-template-columns: max-content minmax(0, 1fr) 16px; } .checks li > button > span:nth-of-type(2) { grid-column: 1 / -1; grid-row: 2; } .check-detail { padding-left: 0; }
-  .share-legend { display: flex; } .shares { grid-template-columns: minmax(0, 1fr); gap: 6px; } .share-bar { margin-bottom: 8px; }
+  .shares { grid-template-columns: minmax(0, 1fr); gap: 6px; } .share-bar { margin-bottom: 8px; }
   .decisions li { grid-template-columns: 30px minmax(0, 1fr); } .decision-effect { grid-column: 2; grid-row: 2; text-align: left; }
   .notice { flex-wrap: wrap; } .notice-text { flex-basis: 220px; } .card-head .num { white-space: normal; } .outlook-card .card-head { flex-wrap: wrap; }
 }

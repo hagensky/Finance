@@ -1,6 +1,7 @@
 """Wo ein Haushalt steht: ein typischer Monat nach vorn gerechnet, dazu Geld, Schulden und Ziele.
 
-Verträge zählen mit ihrem heutigen Preis, alles andere mit dem Durchschnitt der letzten vollen Monate.
+Verträge zählen mit ihrem heutigen Preis, alles andere mit dem Durchschnitt der letzten vollen Monate. Sehr große
+Beträge, die nur einmal vorkamen, zählen nicht mit, die Oberfläche nennt sie.
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ class Household:
         # Die Rate steht oft auch unter den Verträgen. Sie darf nicht doppelt zählen.
         self.rate_contracts: set[int] = set()
         slug = {c["id"] for c in self.facts.categories.values() if c["slug"] == "loan"}
+        mortgage = {c["id"] for c in self.facts.categories.values() if c["slug"] == "mortgage"}
         for loan in self.loans:
             rate = loan.terms.payment_cents
             options = [c for c in self._running() if c["amount_cents"] < 0 and c["id"] not in self.rate_contracts and (
@@ -81,6 +83,10 @@ class Household:
             if options:
                 best = min(options, key=lambda c: (c["counter_account_id"] != loan.id, abs(-c["amount_cents"] - rate)))
                 self.rate_contracts.add(best["id"])
+        # Raten, zu denen es kein Kreditkonto gibt. Ohne Restschuld und Zinssatz lässt sich damit nicht rechnen.
+        self.unlinked = [] if self.unknown_loans else [
+            Line(c["name"], -c["monthly_cents"], c["id"]) for c in self._running()
+            if c["amount_cents"] < 0 and c["id"] not in self.rate_contracts and c["category_id"] in (mortgage if owing else mortgage | slug)]
         # Was sonst noch an Kredite geht, ist freiwillig und damit Zukunft, solange alle Raten bekannt sind.
         self._extra = slug if self.loans and not self.unknown_loans else set()
 
@@ -90,6 +96,8 @@ class Household:
         facts = self.facts
         self.income = [Line(c["name"], c["monthly_cents"], c["id"], day=c["next_date"]) for c in self._running()
                        if c["amount_cents"] > 0 and c["category_kind"] != "transfer" and c["counter_account_id"] is None]
+        self.regular_cents = _total(self.income)
+        self.once: list[dict] = []
         self.special = self._special_income()
         contracts = [c for c in facts.running if c["id"] not in self.rate_contracts and c["category_id"] not in self._extra]
         self.contracts = [Line(c["name"], round(yearly_cost(c) / 12), c["id"]) for c in sorted(contracts, key=lambda c: -yearly_cost(c))]
@@ -100,13 +108,16 @@ class Household:
         for category_id, purchases in by([p for p in facts.spending if p["tx_id"] not in self.excluded], "category_id").items():
             if category_id in self._extra:
                 continue
-            name = facts.categories[category_id]["name"] if category_id else "Ohne Kategorie"
-            line = Line(name, round(facts.yearly(purchases) / 12), category_id=category_id)
+            name = self._category(category_id)
+            usual = [p for p in purchases if not self._only_once(p["cents"], [q["cents"] for q in purchases])]
+            self.once += [{"name": p["counterparty"] or name, "cents": -p["cents"], "month": p["booking_date"][:7]}
+                          for p in facts.recent(purchases, facts.window) if p not in usual]
+            line = Line(name, round(facts.yearly(usual) / 12), category_id=category_id)
             if line.cents:
                 (wishes if need_of(facts, category_id) == "optional" else everyday).append(line)
         self.everyday, self.wishes = (sorted(lines, key=lambda line: -line.cents) for lines in (everyday, wishes))
 
-        self.regular_cents, self.special_cents = _total(self.income), round(sum(s["cents"] for s in self.special) / 12)
+        self.special_cents = round(sum(s["cents"] for s in self.special) / 12)
         self.income_cents = self.regular_cents + self.special_cents
         self.contracts_cents, self.rates_cents = _total(self.contracts), _total(self.rates)
         self.everyday_cents, self.wishes_cents = _total(self.everyday), _total(self.wishes)
@@ -116,23 +127,37 @@ class Household:
                        Line("Nötiger Alltag", self.everyday_cents)]
         self.needed_cents = _total(self.needed)
 
+    def _category(self, category_id: int | None) -> str:
+        return self.facts.categories[category_id]["name"] if category_id else "Ohne Kategorie"
+
+    def _only_once(self, cents: int, same_category: list[int]) -> bool:
+        """Mehr als eine Monatseinnahme und ohne Gegenstück in zwei Jahren, etwa ein Autokauf oder ein Erbe.
+
+        In einen typischen Monat gehört so etwas nicht, sonst wiederholte es sich in der Rechnung jedes Jahr.
+        """
+        return 0 < self.regular_cents < cents and sum(2 * other >= cents for other in same_category) == 1
+
     def _special_income(self) -> list[dict]:
         """Einnahmen außerhalb der laufenden Verträge auf ein Jahr gerechnet, etwa Weihnachtsgeld und Steuererstattung."""
         facts = self.facts
         if not facts.window:
             return []
         accounts = [i for i in facts.covered if i in self.accounts]
-        groups: dict[int | None, list] = {}
-        for entry in variable.entries(self.conn, accounts, facts.ago(facts.window), facts.this_month) if accounts else ():
-            covered = min(12, facts.covered[entry["account_id"]])
-            if entry["kind"] == "income" and entry["recurring_id"] is None and entry["booking_date"] >= facts.ago(covered).isoformat():
-                groups.setdefault(entry["category_id"], []).append((entry["amount_cents"], covered, entry["booking_date"][:7]))
+        found = [e for e in variable.entries(self.conn, accounts, facts.ago(24), facts.this_month) if e["kind"] == "income" and e["recurring_id"] is None
+                 ] if accounts else []
         result = self._bonuses()
-        for category_id, entries in groups.items():
-            cents = sum(per_year(amount, covered) for amount, covered, _ in entries)
-            months = sorted({month for _, _, month in entries})
-            result.append({"name": facts.categories[category_id]["name"] if category_id else "Ohne Kategorie", "category_id": category_id,
-                           "cents": cents, "months": months if len(months) <= 2 else []})
+        for category_id, entries in by(found, "category_id").items():
+            name, cents, months = self._category(category_id), 0, set()
+            for entry in entries:
+                covered, month = min(12, facts.covered[entry["account_id"]]), entry["booking_date"][:7]
+                if entry["booking_date"] < facts.ago(covered).isoformat():
+                    continue
+                if self._only_once(entry["amount_cents"], [e["amount_cents"] for e in entries]):
+                    self.once.append({"name": entry["counterparty"] or name, "cents": entry["amount_cents"], "month": month})
+                    continue
+                cents += per_year(entry["amount_cents"], covered)
+                months.add(month)
+            result.append({"name": name, "category_id": category_id, "cents": cents, "months": sorted(months) if len(months) <= 2 else []})
         return sorted((r for r in result if r["cents"] > 0), key=lambda r: -r["cents"])
 
     def _bonuses(self) -> list[dict]:

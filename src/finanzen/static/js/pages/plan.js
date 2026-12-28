@@ -47,7 +47,8 @@ const TEXTS = {
     ...c.overdrawn.map((o) => `${o.name} ist mit ${eur0(o.cents)} im Minus. Dispozinsen gehören zu den teuersten.`),
     ...c.loans.map((l) => (l.stuck ? `${l.name}: Die Rate deckt nicht einmal die Zinsen.`
       : `Noch ${eur0(l.debt_cents)} ${l.name} zu ${rateDe(l.rate_millis)}${l.paid_off_on ? `, bis ${monthLong(l.paid_off_on)}` : ""}. Das kostet weitere ${eur0(l.interest_cents)} Zinsen.`)),
-    ...c.unknown.map((u) => `Für „${u.name}“ fehlen Zinssatz und Rate, deshalb lässt sich damit nicht rechnen.`)].join(" ") || "Keine Schulden.",
+    ...c.unknown.map((u) => `Für „${u.name}“ fehlen Zinssatz und Rate, deshalb lässt sich damit nicht rechnen.`),
+    ...c.unlinked.map((u) => `An „${u.name}“ zahlst du ${eur0(u.cents)} Rate im Monat, den Kredit dazu kennt Finanzen noch nicht.`)].join(" ") || "Keine Schulden.",
   goals: (c) => {
     if (c.level === "none") return "Worauf sparst du? Ohne Ziel lässt sich nicht sagen, ob das Zurückgelegte reicht.";
     const beside = c.beside_loan ? ` Du sparst außerdem schon dafür, während der Kredit „${c.beside_loan}“ noch läuft.` : "";
@@ -67,10 +68,12 @@ const CALC = {
     <p class="hint">${c.tenths == null ? "" : `${eur0(c.saved_cents)} ÷ ${eur0(c.needed_cents)} = ${decimal1(c.tenths / 10)} Monate. `}Üblich sind drei bis sechs Monate: mehr, wenn dein Einkommen ausfallen kann oder andere davon leben. Was nötig ist, legst du unter <a href=${link("sparpotenzial")}>Sparpotenzial</a> fest.</p>`,
   fixed: (c) => html`<${Lines} items=${[...c.lines.map((l) => [contract(l), l.cents]), ["Zusammen im Monat", c.fixed_cents, true]]} /><p class="hint">Verträge mit anderem Abstand sind auf den Monat umgerechnet, mit dem heutigen Preis.</p>`,
   month: (c) => html`<${Lines} items=${[...c.lines.map((l) => [l.name, l.cents]), ["Bleibt von den regelmäßigen Einnahmen", c.left_cents, true], ...c.special.map((s) => [`${specialName(s)}, auf den Monat verteilt`, s.cents / 12]), ["Bleibt im Schnitt", c.free_cents, true], ...c.away.map((l) => [html`Zurückgelegt: ${contract(l)}`, -l.cents])]} />
+    ${c.once.length > 0 && html`<p class="hint">Nicht eingerechnet, weil so etwas nur einmal vorkam: ${names(c.once.map((o) => `${o.name} (${eur0(o.cents)} im ${monthLong(`${o.month}-01`)})`))}.</p>`}
     <p class="hint">Verträge zählen mit ihrem heutigen Preis, alles andere mit dem Schnitt der letzten vollen Monate. <a href=${link("sparpotenzial")}>Sparpotenzial</a> zeigt dagegen, was im letzten Jahr tatsächlich übrig blieb.</p>`,
-  debts: (c) => (c.loans.length || c.unknown.length ? html`<${Lines} items=${[...c.loans.flatMap((l) => [[html`<a href=${link("kredit", { id: l.account_id })}>${l.name}</a>`, l.debt_cents], ["Rate im Monat", l.payment_cents], ["Zinsen bis zum Ende", l.interest_cents]]), ...c.unknown.map((l) => [contract(l), l.cents])]} />
+  debts: (c) => (c.unlinked.length && !c.loans.length ? html`<p class="hint">Lege unter <a href=${link("konten")}>Konten</a> ein Konto der Art „Kredit“ an und trage Restschuld, Zinssatz und Rate ein. Dann rechnet der Plan damit.</p>`
+    : c.loans.length || c.unknown.length ? html`<${Lines} items=${[...c.loans.flatMap((l) => [[html`<a href=${link("kredit", { id: l.account_id })}>${l.name}</a>`, l.debt_cents], ["Rate im Monat", l.payment_cents], ["Zinsen bis zum Ende", l.interest_cents]]), ...c.unknown.map((l) => [contract(l), l.cents])]} />
     <p class="hint">Die Kreditseite zeigt jede einzelne Rate.</p>` : html`<p class="hint">Alle Konten sind im Plus, und es gibt keinen Kredit.</p>`),
-  goals: (c) => html`<${Lines} items=${[...c.lines.map((l) => [`${l.name}${l.missing_cents ? `: es fehlen ${eur0(l.missing_cents)}${l.due ? ` bis ${monthLong(l.due)}` : ", ohne Termin"}` : ": erreicht"}`, l.missing_cents && l.cents ? l.cents : "–"]), ["Nötig im Monat", c.needed_cents, true], ["Die Sparkonten wachsen im Monat um", c.monthly_cents]]} /><p class="hint">Dieselben Zahlen wie unter <a href=${link("sparziele")}>Sparziele</a>.${c.planned ? " Das ist der Stand von heute. Nach deinem Plan bekommen die Ziele mehr, sobald sie an der Reihe sind." : ""}</p>`,
+  goals: (c) => (c.level === "none" ? html`<p class="hint">Lege unter <a href=${link("sparziele")}>Sparziele</a> an, worauf du sparst, wie viel es sein soll und bis wann.</p>` : html`<${Lines} items=${[...c.lines.map((l) => [`${l.name}${l.missing_cents ? `: es fehlen ${eur0(l.missing_cents)}${l.due ? ` bis ${monthLong(l.due)}` : ", ohne Termin"}` : ": erreicht"}`, l.missing_cents && l.cents ? l.cents : "–"]), ["Nötig im Monat", c.needed_cents, true], ["Die Sparkonten wachsen im Monat um", c.monthly_cents]]} /><p class="hint">Dieselben Zahlen wie unter <a href=${link("sparziele")}>Sparziele</a>.${c.planned ? " Das ist der Stand von heute. Nach deinem Plan bekommen die Ziele mehr, sobald sie an der Reihe sind." : ""}</p>`),
 };
 
 function StandCard({ data, onAsk }) {
@@ -148,6 +151,11 @@ function Questions({ data, onSaved, onClose }) {
 function describe(s, data) {
   const name = (list) => names(list.map((x) => `„${x}“`));
   switch (s.kind.split(":")[0]) {
+    case "balance": return {
+      title: "Zuerst muss der Monat aufgehen",
+      text: `In einem typischen Monat fehlen ${eur0(s.missing_cents)}.${s.after_cents < s.missing_cents ? ` Auch mit dem Topf für freie Wünsche sind es noch ${eur0(s.after_cents)}.` : ""} Solange das so ist, hilft kein anderer Schritt.`,
+      note: "Das meiste holst du bei dem heraus, was jeden Monat fest abgeht: Verträge, Wohnen, Auto. Stimmt eine Zahl nicht, sieh oben bei „Laufender Monat“ in die Rechnung.",
+      effect: [eur0(s.missing_cents), "fehlen im Monat"], links: [["vertraege", "Verträge durchgehen"], ["sparpotenzial", "Sparpotenzial ansehen"]] };
     case "reserve": return {
       title: `Die Rücklage auf ${eur0(Math.ceil(s.advised_cents / 10000) * 10000)} erhöhen`,
       text: `${s.advised_months} Monate nötiger Ausgaben zu je ${eur0(s.needed_cents)}. Vorgesehen sind bisher ${eur0(s.target_cents)}.`,
@@ -165,7 +173,7 @@ function describe(s, data) {
     }
     case "pot": return {
       title: `Ein Topf für alles, was Spaß macht: ${eur0(s.limit_cents)} im Monat`,
-      text: `${names(s.names)} ${s.names.length > 1 ? "und Ähnliches kosten" : "kostet"} im Schnitt ${eur0(s.average_cents)}. In deinen ${s.calm_months === 6 ? "sechs" : s.calm_months} ruhigeren Monaten waren es ${eur0(s.calm_cents)}, das hast du also schon geschafft.`,
+      text: `${names(s.names)} ${s.names.length > 1 ? "und Ähnliches kosten" : "kostet"} im Schnitt ${eur0(s.average_cents)}. In deinen ${s.calm_months === 6 ? "sechs" : s.calm_months} ruhigeren Monaten waren es ${eur0(s.calm_cents)}${s.suggested_cents < s.calm_cents ? ". Damit der Monat aufgeht, muss es noch weniger sein" : ", das hast du also schon geschafft"}.`,
       note: `Statt vieler Budgets siehst du nur noch eine Zahl: etwa ${eur0(s.week_cents)} in der Woche. Wofür, ist egal.`,
       effect: [eur0(s.effect_cents), "mehr Zukunft im Monat"], amount: true, no: "Nicht für mich" };
     case "spare": return {
@@ -188,14 +196,14 @@ function describe(s, data) {
 
 function targetText(t) {
   if (t.target === "loan") return `als Sondertilgung für „${t.name}“`;
-  if (t.target === "depot") return "ins Depot";
+  if (t.target === "depot") return "ins Depot, falls du es lange nicht brauchst";
   if (t.target === "cash") return "zum Ausgleichen des Kontos";
   return t.name ? `für „${t.name}“ (${t.account})` : "auf ein Sparkonto";
 }
 
 function Decisions({ data, act, setDialog }) {
   const { open, decided } = data;
-  const words = ["Nichts zu entscheiden", "Eine Entscheidung", "Zwei Entscheidungen, in dieser Reihenfolge", "Drei Entscheidungen, in dieser Reihenfolge"];
+  const words = ["Nichts zu entscheiden", open[0]?.kind === "balance" ? "Eins nach dem anderen" : "Eine Entscheidung", "Zwei Entscheidungen, in dieser Reihenfolge", "Drei Entscheidungen, in dieser Reihenfolge"];
   const decide = (s, accepted, amount) => act(send(`/decisions/${s.kind}`, "PUT", { accepted, amount_cents: amount ?? null }), accepted ? "Beschlossen." : "Gut, dann bleibt es dabei.");
   const yes = (s, d) => {
     if (d.payday) return setDialog(["payday", s]);
@@ -206,10 +214,10 @@ function Decisions({ data, act, setDialog }) {
   return html`<section class="card" data-tour="entscheidungen"><header class="card-head"><div><h2>${words[open.length]}</h2><p>${open.length ? `Mehr braucht es nicht. Alles andere darf so bleiben.${data.more ? ` ${count(data.more, "weiterer Punkt folgt", "weitere Punkte folgen")}, wenn das entschieden ist.` : ""}` : "Alles ist entschieden. Jetzt heißt es dranbleiben."}</p></div></header>
     ${open.length > 0 && html`<ol class="decisions">${open.map((s, i) => { const d = describe(s, data); return html`<li key=${s.kind}><span class="step" aria-hidden="true">${i + 1}</span>
       <div><h3>${d.title}</h3><p>${d.text}</p>${d.note && html`<p class="hint">${d.note}</p>`}
-        <div class="row">${(d.move || d.effect[0] !== "–") && html`<button class="primary" onClick=${() => yes(s, d)}>${d.payday ? "Beträge anzeigen" : d.move ? "Termin übernehmen" : "So machen"}</button>`}
+        <div class="row">${d.links?.map(([page, label]) => html`<a class="button" key=${page} href=${link(page)}>${label}</a>`)}${!d.links && (d.move || d.effect[0] !== "–") && html`<button class="primary" onClick=${() => yes(s, d)}>${d.payday ? "Beträge anzeigen" : d.move ? "Termin übernehmen" : "So machen"}</button>`}
           ${d.amount && html`<button onClick=${() => setDialog(["pot", s])}>Anderer Betrag</button>`}
           ${d.smaller && html`<button onClick=${() => setDialog(["smaller", d.smaller.id])}>„${d.smaller.name}“ kleiner planen</button>`}
-          <button class="quiet" onClick=${() => decide(s, false)}>${d.no}</button></div></div>
+          ${d.no && html`<button class="quiet" onClick=${() => decide(s, false)}>${d.no}</button>`}</div></div>
       <div class="decision-effect"><strong>${d.effect[0]}</strong><span>${d.effect[1]}</span></div></li>`; })}</ol>`}
     ${decided.length > 0 && html`<h3 class="decided-title">Entschieden</h3><ul class="simple-list">${decided.map((s) => html`<${Decided} key=${s.kind} s=${s} data=${data} act=${act} setDialog=${setDialog} />`)}</ul>`}</section>`;
 }
@@ -312,24 +320,26 @@ function AssumptionsForm({ data, onClose, onSaved }) {
 function OutlookCard({ data, onEdit }) {
   const { drift, plan, days, assumptions: a } = data;
   const last = days.length - 1;
-  const gain = plan.wealth[last] - drift.wealth[last];
-  const at = (iso) => (iso ? `${iso.slice(5, 7)}.${iso.slice(0, 4)}` : "nicht absehbar");
   const goals = Object.entries(data.goal_names);
+  // Vergleichen lässt sich nur, wenn in beiden Fällen dasselbe gekauft wird.
+  const gain = goals.every(([id]) => Boolean(drift.goals[id]) === Boolean(plan.goals[id])) ? plan.wealth[last] - drift.wealth[last] : 0;
+  const at = (iso) => (iso ? `${iso.slice(5, 7)}.${iso.slice(0, 4)}` : "nicht absehbar");
+  const future = (x) => `${eur0(x.future_cents)}${x.future_percent > 0 ? ` (${x.future_percent} %)` : ""}`;
   const rows = [
     ...(data.loans.length ? [["Schuldenfrei", at(drift.paid_off), at(plan.paid_off)], ["Zinsen bis dahin", eur0(drift.interest_cents), eur0(plan.interest_cents)]] : []),
     ...goals.map(([id, name]) => [name, at(drift.goals[id]), at(plan.goals[id])]),
-    ["Für die Zukunft im Monat", `${eur0(drift.future_cents)}${drift.future_percent == null ? "" : ` (${drift.future_percent} %)`}`, `${eur0(plan.future_cents)}${plan.future_percent == null ? "" : ` (${plan.future_percent} %)`}`],
+    ["Für die Zukunft im Monat", future(drift), future(plan)],
     [`Vermögen ${days[last].slice(0, 4)}`, thousand(drift.wealth[last]), thousand(plan.wealth[last])]];
   const series = [["Mit Plan", INCOME, plan], ["So weiter", "var(--muted-series)", drift]].map(([label, color, s]) => ({ label, color, points: days.map((date, i) => ({ date, value: s.wealth[i] })) }));
   const assume = `Angenommen: Einnahmen und Preise wie heute, ${a.growth_permille ? `${decimal1(a.growth_permille / 10)} % Wertzuwachs im Jahr im Depot` : "kein Wertzuwachs im Depot"}, Konten ohne Zinsen, jedes Ziel wird einmal gekauft, sobald das Geld da ist.`;
   const r = data.retirement;
-  const lasts = (x) => (x.years == null ? "länger als 60 Jahre" : count(x.years, "Jahr", "Jahre"));
+  const later = (x) => (x.wealth_cents <= 0 ? "wäre dann nichts mehr da" : `wären dann ${thousand(x.wealth_cents)} da. ${x.monthly_cents ? `Bei ${eur0(x.monthly_cents)} Entnahme im Monat${r.pension_cents ? " zusätzlich zur Rente" : ""} reicht das ${x.years == null ? "länger als 60 Jahre" : count(x.years, "Jahr", "Jahre")}` : "Die Rente deckt deine Ausgaben schon allein"}`);
   return html`<${ChartCard} class="outlook-card" title=${gain >= 100000 ? `In zehn Jahren rund ${thousand(gain)} mehr` : "Was in zehn Jahren daraus wird"} subtitle=${`${assume}${data.open.length + data.more ? " Noch offene Vorschläge sind eingerechnet." : ""}`}
       legend=${series} actions=${html`<button class="small" onClick=${onEdit}>Annahmen ändern</button>`}
       table=${{ head: ["Jahresende", "So weiter", "Mit Plan"], rows: days.map((d, i) => [d, i]).filter(([d]) => d.slice(5, 7) === "12").map(([d, i]) => [d.slice(0, 4), eur0(drift.wealth[i]), eur0(plan.wealth[i])]) }}>
-    <div class="two outlook"><table><thead><tr><th></th><th class="num">So weiter</th><th class="num">Mit Plan</th></tr></thead><tbody>${rows.map(([name, before, after]) => html`<tr key=${name}><td>${name}</td><td class="num">${before}</td><td class="num"><strong>${after}</strong></td></tr>`)}</tbody></table>
+    <div class="two outlook"><div class="table-scroll"><table><thead><tr><th></th><th class="num">So weiter</th><th class="num">Mit Plan</th></tr></thead><tbody>${rows.map(([name, before, after]) => html`<tr key=${name}><td>${name}</td><td class="num">${before}</td><td class="num"><strong>${after}</strong></td></tr>`)}</tbody></table></div>
       <${LineChart} dates=${days} series=${series} height=${290} axis="years" endLabels fromZero label="Vermögen in den nächsten zehn Jahren" formatX=${monthLong} /></div>
-    ${r && html`<p class="outlook-later"><strong>Ab ${r.year} nicht mehr arbeiten:</strong> So weiter wären dann ${thousand(r.drift.wealth_cents)} da. Bei ${eur0(r.drift.monthly_cents)} Entnahme im Monat${r.pension_cents ? " zusätzlich zur Rente" : ""} reicht das ${lasts(r.drift)}. Mit Plan sind es ${thousand(r.plan.wealth_cents)}, und das Geld reicht ${lasts(r.plan)}. Steuern und Krankenkasse sind nicht berücksichtigt.</p>`}<//>`;
+    ${r && html`<p class="outlook-later"><strong>Ab ${r.year} nicht mehr arbeiten:</strong> So weiter ${later(r.drift)}. Mit Plan ${later(r.plan)}. Steuern und Krankenkasse sind nicht berücksichtigt.</p>`}<//>`;
 }
 
 // --- Topf -------------------------------------------------------------------------------------------
@@ -381,14 +391,14 @@ export function Plan() {
   if (!data) return html`<${Spinner} />`;
   const head = html`<${PageHead} title="Mein Plan" text="Wo du stehst, was du als Nächstes entscheiden kannst und was daraus wird." />`;
   if (!data.ready) {
-    return html`${head}<section class="card"><p class="empty">Für einen Plan braucht es ${data.min_months} volle Monate mit Einnahmen und Ausgaben. Bisher ${data.months_available === 1 ? "ist es einer" : `sind es ${data.months_available}`}. Ältere Umsätze lassen sich über den <a href=${link("import")}>Datei-Import</a> ergänzen.</p></section>`;
+    return html`${head}<section class="card"><p class="empty">Für einen Plan braucht es ${data.min_months} volle Monate mit Einnahmen und Ausgaben. Bisher ${data.months_available ? (data.months_available === 1 ? "ist es einer" : `sind es ${data.months_available}`) : "ist noch keiner vollständig"}. Ältere Umsätze lassen sich über den <a href=${link("import")}>Datei-Import</a> ergänzen.</p></section>`;
   }
   const act = (promise, text) => promise.then(() => { toast(text); return reload(); }, (e) => toast(e.message, { kind: "error" }));
   const ask = !data.answers || !data.answers.reserve_goal_id;
   const close = () => setDialog(null);
   const goal = dialog?.[0] === "smaller" && data.goals.find((g) => g.id === dialog[1]);
   return html`${head}<div class="stack-large" aria-busy=${loading}>
-    ${data.review && html`<${ReviewCard} review=${data.review} onDone=${() => act(send("/checked", "POST"), "Bis in drei Monaten.")} />`}
+    ${data.review && !ask && html`<${ReviewCard} review=${data.review} onDone=${() => act(send("/checked", "POST"), "Bis in drei Monaten.")} />`}
     ${ask && html`<${Questions} data=${data} onSaved=${reload} />`}
     <${StandCard} data=${data} onAsk=${() => setDialog(["questions"])} />
     <${MonthCard} data=${data} />

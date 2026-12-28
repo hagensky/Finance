@@ -141,6 +141,8 @@ class _Plan:
     def suggestions(self, drift: projection.Result, plan: projection.Result) -> list[dict]:
         """Alles, was zu entscheiden ist, das Dringendste zuerst."""
         found = []
+        if self.home.free_cents + self.rules.more_cents < 0:
+            found.append({"kind": "balance", "missing_cents": -self.home.free_cents, "after_cents": -self.home.free_cents - self.rules.more_cents})
         target = self.start.reserve_target_cents
         if target < self.home.needed_cents * self.advised_months:
             found.append({"kind": "reserve", "target_cents": target, "advised_cents": self.advised_cents, "advised_months": self.advised_months,
@@ -158,7 +160,16 @@ class _Plan:
         # Was abgelehnt ist, bleibt sichtbar, sonst ließe es sich nicht zurücknehmen.
         known = {f["kind"] for f in found}
         found += [{"kind": kind} for kind in self.decisions if kind not in known and (kind in KINDS or self.declined(kind))]
-        return [f | {"state": self._state(f["kind"]), "chosen_cents": (self.decisions.get(f["kind"]) or {}).get("amount_cents")} for f in found]
+        found = [f | {"state": self._state(f["kind"]), "chosen_cents": (self.decisions.get(f["kind"]) or {}).get("amount_cents")} for f in found]
+        short = self.home.free_cents + (self.pot.effect_cents if self.accepted("pot") else 0) < 0
+        return [f for f in found if f["state"] != "open" or self._helps(f, short)]
+
+    @staticmethod
+    def _helps(step: dict, short: bool) -> bool:
+        """Fehlt jeden Monat Geld, ist es zu früh für alles, was Geld braucht. Ein Kredit ist nur dran, wenn etwas zum Tilgen da ist."""
+        if step["kind"] == "loan" and step["saved_cents"] <= 0:
+            return False
+        return not short or step["kind"] in ("balance", "pot")
 
     def _state(self, kind: str) -> str:
         return "open" if kind not in self.decisions else "accepted" if self.accepted(kind) else "declined"
@@ -166,7 +177,7 @@ class _Plan:
     def _loan(self, plan: projection.Result) -> dict:
         # Ohne diesen Schritt bliebe es bei den Raten. Was er bringt, gilt zusammen mit den anderen Schritten.
         before = projection.run(self.start, replace(self.rules, loans_first=False), 12 * YEARS)
-        goals = [g for g in self.start.goals if g.due is None or g.due > add_months(self.today, NEAR_MONTHS)]
+        goals = [g for g in self.start.goals if g.saved_cents < g.amount_cents and (g.due is None or g.due > add_months(self.today, NEAR_MONTHS))]
         late = next((g for g in goals if g.id in plan.at_due), None)
         return {"loans": [{"account_id": loan.id, "name": loan.name, "rate_millis": loan.terms.rate_millis} for loan in self.early_loans],
                 "saved_cents": before.interest_cents - plan.interest_cents, "before": _iso(before.paid_off), "after": _iso(plan.paid_off),
@@ -180,9 +191,12 @@ class _Plan:
                 "week_cents": self.pot.limit_cents * 12 // 52, "names": [line.name for line in self.home.wishes[:4]]}
 
     def _spare(self, plan: projection.Result) -> dict:
-        used = plan.used[0] if plan.used else {}
-        return {"amount_cents": self.spare_cents, "buffer_cents": self.home.expense_cents,
-                "targets": [self._target(t) | {"cents": min(c, self.spare_cents)} for t, c in sorted(used.items(), key=lambda i: -i[1])]}
+        left, targets = self.spare_cents, []
+        for target, cents in (plan.used[0] if plan.used else {}).items():
+            if min(cents, left) > 0:
+                targets.append(self._target(target) | {"cents": min(cents, left)})
+                left -= min(cents, left)
+        return {"amount_cents": self.spare_cents, "buffer_cents": self.home.expense_cents, "targets": targets}
 
     def _target(self, target: tuple[str, int | None]) -> dict:
         kind, number = target
@@ -260,7 +274,7 @@ class _Plan:
         level = ("open" if not home.income_cents else "bad" if home.free_cents < 0 else "watch" if home.free_cents < home.put_away_cents
                  else "tight" if left < home.put_away_cents else "good")
         return {"id": "month", "level": level, "regular_cents": home.regular_cents, "special_cents": home.special_cents, "left_cents": left,
-                "free_cents": home.free_cents, "put_away_cents": home.put_away_cents, "special": home.special[:3],
+                "free_cents": home.free_cents, "put_away_cents": home.put_away_cents, "special": home.special[:3], "once": home.once,
                 "empty_on": _iso(drift.empty_on), "away": [line.as_dict() for line in (*home.deposits, *home.savings, *home.extra_repayments)],
                 "lines": [{"name": name, "cents": cents} for name, cents in (
                     ("Regelmäßige Einnahmen", home.regular_cents), ("Verträge", -home.contracts_cents), ("Kreditraten", -home.rates_cents),
@@ -274,9 +288,10 @@ class _Plan:
             loans.append({"account_id": loan.id, "name": loan.name, "debt_cents": loan.debt_cents, "rate_millis": loan.terms.rate_millis,
                           "payment_cents": loan.terms.payment_cents, "interest_cents": plan.interest_cents, "fixed_until": _iso(loan.terms.fixed_until),
                           "paid_off_on": _iso(plan.rows[-1].date) if plan.paid_off and plan.rows else None, "stuck": plan.stuck_since is not None})
-        level = ("bad" if home.overdrawn or any(loan["stuck"] for loan in loans) else "open" if home.unknown_loans
+        level = ("bad" if home.overdrawn or any(loan["stuck"] for loan in loans) else "open" if home.unknown_loans or home.unlinked
                  else "watch" if any(loan.early for loan in home.loans) else "good")
         return {"id": "debts", "level": level, "loans": loans, "unknown": [line.as_dict() for line in home.unknown_loans],
+                "unlinked": [line.as_dict() for line in home.unlinked],
                 "overdrawn": [line.as_dict() for line in home.overdrawn]}
 
     def _check_goals(self) -> dict:

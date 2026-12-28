@@ -205,7 +205,10 @@ def drift(start: Start, growth_permille: int, saving_cents: int, expected: dict[
         total += left - deposit
         running += left - deposit - saving_cents * days // of
         for goal in list(waiting):
-            if goal.id in result.reached and max(result.reached[goal.id], goal.due or date.min) <= last:
+            if start.free_cents < 0 and (running < 0 or result.empty_on) and result.reached.get(goal.id, date.min) > last:
+                # Ohne Überschuss kommt nach dem letzten Euro nichts mehr dazu, auch wenn der Dauerauftrag bisher lief.
+                result.reached.pop(goal.id, None)
+            elif goal.id in result.reached and max(result.reached[goal.id], goal.due or date.min) <= last:
                 waiting.remove(goal)
                 total -= goal.amount_cents
         if running < 0 and result.empty_on is None and start.cash_cents >= 0:
@@ -226,6 +229,7 @@ def lasts(cash_cents: int, depot_cents: int, monthly_cents: int, growth_permille
     if monthly_cents <= 0:
         return None
     factor = (1 + growth_permille / 1000) ** (1 / 12) - 1
+    depot_cents += min(0, cash_cents)  # Ein Minus auf den Konten ist zuerst auszugleichen.
     for month in range(MAX_MONTHS):
         depot_cents += round(max(0, depot_cents) * factor)
         from_cash = min(monthly_cents, max(0, cash_cents))
