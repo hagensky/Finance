@@ -48,14 +48,24 @@ class Instance:
             os.close(self._lock)
             self._lock = None
 
-    def running_url(self, wait: float = 0) -> str | None:
-        """Adresse der laufenden Anwendung. Startet sie gerade erst, bis zu `wait` Sekunden warten."""
+    def running_url(self) -> str | None:
+        """Adresse der laufenden Anwendung, wenn sie antwortet."""
+        port = self._running_port()
+        return None if port is None else local_url(port)
+
+    def acquire_or_find(self, wait: float) -> str | None:
+        """Adresse der laufenden Anwendung. None: Es läuft keine, die Sperre gehört jetzt uns.
+
+        Die andere kann gerade erst starten und noch nicht antworten, oder sie beendet sich gerade und gibt gleich frei.
+        """
         deadline = time.monotonic() + wait
-        while (port := self._running_port()) is None:
+        while not self.acquire():
+            if url := self.running_url():
+                return url
             if time.monotonic() >= deadline:
-                return None
+                raise RuntimeError("Finanzen läuft schon, antwortet aber nicht. Starte den Rechner neu und versuche es noch einmal.")
             time.sleep(0.25)
-        return local_url(port)
+        return None
 
     def stop_running(self, wait: float = 20) -> bool:
         """Die laufende Anwendung beenden. False, wenn sie nicht darauf hört."""

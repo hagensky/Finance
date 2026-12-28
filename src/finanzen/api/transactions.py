@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..importers.base import RawTransaction
-from ..services import enrich, marks, orders, receipts, review
+from ..services import enrich, marks, orders, receipts, recurring, review
 from ..services.categorize import Categorizer, reconsider
 from ..services.ingest import insert_transaction
 from ..services.transfers import release_orphans
@@ -111,7 +111,7 @@ class Filters:
                 "t.counterparty_iban || ' ' || REPLACE(printf('%.2f', ABS(t.amount_cents) / 100.0), '.', ',')), ?) > 0",
                 word.casefold())
         if category == "none":
-            add("t.category_id IS NULL AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)")
+            add("t.id IN (SELECT tx_id FROM entries WHERE category_id IS NULL)")
         elif category == "review":
             add("t.review = 1")
         elif category:
@@ -124,7 +124,9 @@ class Filters:
             add(f"(t.category_id IN ({family}) OR EXISTS (SELECT 1 FROM transaction_splits s "
                 f"WHERE s.transaction_id = t.id AND s.category_id IN ({family})))", *chosen, *chosen)
         if kind:
-            add("COALESCE(c.kind, CASE WHEN t.amount_cents > 0 THEN 'income' ELSE 'expense' END) = ?", kind)
+            # Wie in den Auswertungen: Bei aufgeteilten Umsätzen zählt jeder Teil für sich.
+            add("t.id IN (SELECT e.tx_id FROM entries e LEFT JOIN categories ec ON ec.id = e.category_id "
+                "WHERE COALESCE(ec.kind, CASE WHEN e.amount_cents > 0 THEN 'income' ELSE 'expense' END) = ?)", kind)
         if date_from:
             add("t.booking_date >= ?", date_from.isoformat())
         if date_to:
@@ -243,6 +245,7 @@ def create_transaction(body: TransactionIn, conn: Db) -> dict:
     marks.add_tags(conn, [transaction_id], body.tags)
     if body.tax_type:
         marks.set_tax(conn, transaction_id, body.tax_type, None)
+    recurring.refresh(conn)
     return {"id": transaction_id}
 
 
@@ -256,7 +259,8 @@ def update_transaction(transaction_id: int, body: TransactionPatch, conn: Db) ->
         raise HTTPException(422, "Bitte einen Betrag angeben.")
     if "counterparty" in values:
         values["counterparty_key"] = counterparty_key(values["counterparty"])
-    if "amount_cents" in values and values["amount_cents"] != current["amount_cents"]:
+    changed = {name for name, value in values.items() if value != current[name]}
+    if "amount_cents" in changed:
         conn.execute("DELETE FROM transaction_splits WHERE transaction_id = ?", (transaction_id,))
     if current["source"] == "manual":
         # Der Fingerabdruck muss zum Inhalt passen, sonst gilt eine spätere echte Buchung als schon vorhanden.
@@ -266,6 +270,10 @@ def update_transaction(transaction_id: int, body: TransactionPatch, conn: Db) ->
             **{k: merged[k] for k in ("amount_cents", "counterparty", "purpose", "end_to_end_ref")}).fingerprint
     update_row(conn, "transactions", transaction_id, values)
     marks.drop_invalid_tax_amount(conn, transaction_id)
+    if changed & {"amount_cents", "booking_date", "counterparty", "purpose"}:
+        enrich.changed_transaction(conn, transaction_id, moved=bool(changed & {"amount_cents", "booking_date"}))
+    if changed - {"note"}:
+        recurring.refresh(conn)
     return {"ok": True}
 
 
@@ -295,6 +303,7 @@ def bulk_update(body: BulkIn, conn: Db) -> dict:
         _set_category(conn, body.ids, body.category_id)
     if body.excluded is not None:
         conn.executemany("UPDATE transactions SET excluded = ? WHERE id = ?", [(body.excluded, i) for i in body.ids])
+        recurring.refresh(conn)
     marks.add_tags(conn, body.ids, body.add_tags)
     marks.remove_tags(conn, body.ids, body.remove_tags)
     if body.set_tax:
@@ -363,4 +372,5 @@ def delete_transaction(transaction_id: int, conn: Db) -> dict:
                      (transaction_id,))
     conn.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
     release_orphans(conn)
+    recurring.refresh(conn)
     return {"ok": True}

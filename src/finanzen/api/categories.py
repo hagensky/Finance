@@ -101,6 +101,8 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
         for table in ("transactions", "transaction_splits", "rules", "recurring", "payee_choices"):
             conn.execute(f"UPDATE {table} SET category_id = ? WHERE category_id = ?", (move_to, category_id))
         conn.execute("UPDATE transactions SET auto_category_id = ? WHERE auto_category_id = ?", (move_to, category_id))
+        if target["kind"] == "expense":  # Budgets gibt es nur für Ausgaben. Hat die Zielkategorie schon eines, gilt das.
+            conn.execute("UPDATE OR IGNORE budgets SET category_id = ? WHERE category_id = ?", (move_to, category_id))
         # Gibt es für die Zielkategorie im selben Monat schon einen saisonalen Posten, gilt der.
         conn.execute("UPDATE OR IGNORE seasonal_items SET category_id = ? WHERE category_id = ?", (move_to, category_id))
     tree.remove(conn, category_id)

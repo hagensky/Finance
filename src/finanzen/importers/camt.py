@@ -7,7 +7,7 @@ from datetime import date
 from lxml import etree
 
 from ..money import to_cents
-from .base import ParsedStatement, RawTransaction, StatementError
+from .base import ParsedStatement, RawTransaction, StatementError, check_euro, check_one_account
 
 
 def _root(data: bytes):
@@ -104,12 +104,12 @@ def parse_bytes(data: bytes) -> ParsedStatement:
     reports = root.findall(".//Stmt") + root.findall(".//Rpt")
     if not reports:
         raise StatementError("Die XML-Datei enthält keinen CAMT-Kontoauszug (camt.052/camt.053).")
+    check_one_account({iban for report in reports if (iban := _text(report, "Acct/Id/IBAN"))})
+    # Nur der gebuchte Betrag zählt. In den Einzelheiten darf der ursprüngliche in einer anderen Währung stehen.
+    check_euro({amount.get("Ccy", "") for report in reports for amount in (*report.findall("Ntry/Amt"), *report.findall("Bal/Amt"))})
     statement = ParsedStatement(format="CAMT")
     for report in reports:
-        iban = _text(report, "Acct/Id/IBAN")
-        if statement.iban and iban and iban != statement.iban:
-            raise StatementError("Die Datei enthält mehrere Konten. Bitte je Konto eine Datei exportieren.")
-        statement.iban = statement.iban or iban
+        statement.iban = statement.iban or _text(report, "Acct/Id/IBAN")
         statement.institution = statement.institution or _text(report, "Acct/Svcr/FinInstnId/Nm")
         for entry in report.findall("Ntry"):
             statement.transactions.extend(_entry(entry))

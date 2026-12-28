@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { BarList, ChartCard, ColumnChart, EXPENSE, INCOME, Waterfall } from "../charts.js";
 import { Field, FormError, Icon, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, Term, toast } from "../components.js";
 import {
-  count, dateDe, decimal1, eur, eur0, go, html, link, monthLong, monthShort, percent, signed, sinceMonth, today, useApi, useEffect, useRef, useState, useSubmit,
+  count, dateDe, decimal1, eur, eur0, go, html, link, monthEnd, monthLong, monthShort, percent, signed, sinceMonth, today, useApi, useEffect, useRef, useState, useSubmit,
 } from "../util.js";
 
 const SHOWN = 5;
@@ -109,7 +109,7 @@ function DetailCard({ data, selected, onSelect, onClose }) {
   const months = d.months;
   const color = (i) => (t && i >= d.start ? (t.up ? EXPENSE : INCOME) : "var(--baseline)");
   const items = d.payees.filter((p) => p.now_count || p.before_count).map((p) => ({ key: p.name, name: p.name, value: p.now_cents - p.before_cents, note: payeeNote(p, d) }));
-  const open = (month) => go("umsaetze", { category: selected.slice(1), period: "custom", from: `${month}-01`, to: `${month}-31` });
+  const open = (month) => go("umsaetze", { category: selected.slice(1), period: "custom", from: `${month}-01`, to: monthEnd(`${month}-01`) });
   return html`<section class="card detail" ref=${ref}><header class="card-head"><div><h2>${title}</h2>${text && html`<p>${text}</p>`}</div>${close}</header>
     <div class="two"><div><${ColumnChart} months=${months} height=${230} label=${`${name}: Ausgaben je Monat`} onSelect=${open}
         series=${[{ label: "Ausgaben", color, values: d.values }]} band=${d.band && { low: d.band[0], high: d.band[1] }} marker=${t && { index: d.start, label: since(t) }} />

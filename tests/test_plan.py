@@ -57,6 +57,13 @@ def test_loan_before_goals_saves_interest():
     assert projection.run(fixed, Rules(loans_first=True), 120).interest_cents == usual.interest_cents
 
 
+def test_only_expensive_loans_go_before_goals():
+    free = Loan(8, "Nullprozentkauf", 5_000_00, Terms(0, 100_00, 10))
+    begin = start(loans=(CAR, free), goals=(Goal(3, "Auto", 15_000_00, 0, date(2029, 2, 1)),))
+    used = projection.run(begin, Rules(loans_first=True), 120).used
+    assert not any(("loan", 8) in month for month in used) and any(("loan", 7) in month for month in used)
+
+
 def test_order_of_what_is_left():
     begin = start(cash_cents=-600_00, reserve_cents=9_500_00, free_cents=1_000_00, deposit_cents=0)
     used = projection.run(begin, Rules(loans_first=True), 24).used
@@ -78,6 +85,22 @@ def test_how_long_money_lasts():
     assert projection.lasts(10_000_00, 2_000_00, 1_000_00, 0) == 12
     assert projection.lasts(-5_000_00, 8_000_00, 1_000_00, 0) == 3
     assert projection.lasts(0, 100_000_00, 100_00, 30) is None and projection.lasts(0, 0, 0, 0) is None
+
+
+def test_open_loans_shorten_how_long_money_lasts():
+    def owing(debt, rate=1_000_00, millis=0):
+        return (Loan(7, "Haus", debt, Terms(millis, rate)),)
+
+    # Drei Monate lang 1.000 Euro Rate zusätzlich, danach reichen die übrigen 6.000 Euro noch sechs Monate.
+    assert projection.lasts(12_000_00, 0, 1_000_00, 0, owing(3_000_00)) == 9
+    # Von der Rente bleiben 200 Euro übrig, die Rate kostet 1.000.
+    assert projection.lasts(0, 1_000_00, -200_00, 0, owing(6_000_00)) == 1
+    assert projection.lasts(0, 4_800_00, -200_00, 0, owing(6_000_00)) is None
+    # Deckt die Rate nicht einmal die Zinsen, hört das Zahlen nie auf.
+    assert projection.lasts(12_000_00, 0, 0, 0, owing(500_000_00, 100_00, 4_000)) == 120
+    result = projection.run(start(loans=(Loan(7, "Haus", 190_000_00, Terms(3990, 1_000_00, 10, date(2060, 1, 1))),)), Rules(), 24)
+    [left] = result.loans
+    assert 180_000_00 < left.debt_cents < 181_000_00 and projection.run(start(), Rules(loans_first=True), 60).loans == ()
 
 
 def test_smaller_goal_frees_what_is_saved():
@@ -121,6 +144,11 @@ def home(conn):
 def answer(conn, home, **values):
     plan.save_answers(conn, TODAY, **{"income_safe": True, "dependants": False, "reserve_goal_id": home["Notgroschen"], "reserve_cents": 5_000_00,
                                       "account_id": None, "first_goal_id": None} | values)
+
+
+def accept(conn, *kinds):
+    for kind in kinds:
+        plan.decide(conn, kind, True, 160_00 if kind == "pot" else None)
 
 
 def check(result, name):
@@ -190,6 +218,35 @@ def test_payday_amounts_come_from_regular_income(conn, home):
     assert payday["amounts"][0]["target"] == "loan" and payday["amounts"][0]["standing_cents"] == 975_00
     assert (payday["day"], payday["current_cents"], payday["status"]) == ("2026-12-28", 300_00, "less")
     assert [s["cents"] for s in payday["special"]] == [1_500_00]
+
+
+def test_payday_does_not_repeat_one_off_money(conn, home):
+    """Am letzten Tag eines Monats beginnt die Rechnung mit einem vollen Monat, und in dem steckt auch das übrige Geld vom Konto."""
+    answer(conn, home)
+    accept(conn, "loan", "pot", "spare")
+    ledger.set_anchor(conn, home["giro"], TODAY, 9_000_00, "manual")
+    for day in (date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1)):
+        result = plan.overview(conn, day)
+        # Das Übrige bezahlt den Kredit auf einmal. Regelmäßig bleibt, was der Monat hergibt, dazu Topf und frei gewordene Rate.
+        regular = result["month"]["regular_cents"] - result["month"]["expense_cents"] + step(result, "pot")["effect_cents"] + 200_00
+        assert step(result, "spare")["amount_cents"] >= 7_000_00
+        assert step(result, "payday")["amounts"][0]["standing_cents"] == regular // 5_00 * 5_00
+    # Das einmalige Geld bekommt trotzdem seine Aufgabe.
+    spare = step(plan.overview(conn, date(2026, 12, 31)), "spare")
+    assert sum(t["cents"] for t in spare["targets"]) == spare["amount_cents"]
+
+
+@pytest.mark.parametrize("change", ["type = 'other'", "archived = 1", "type = 'depot'"])
+def test_goals_may_be_saved_for_on_any_account(conn, home, change):
+    answer(conn, home)
+    accept(conn, "loan", "pot", "spare")
+    usual = plan._Plan(conn, TODAY).start
+    conn.execute(f"UPDATE accounts SET {change} WHERE id = ?", (home["savings"],))
+    result, start = plan.overview(conn, TODAY), plan._Plan(conn, TODAY).start
+    # Auf dem Tagesgeld liegt genau das Geld für die Ziele. Auf dem Girokonto fehlt davon nichts.
+    assert start.cash_cents == usual.cash_cents == 4_000_00 and (start.other_cents, start.depot_cents) == (0, 0)
+    assert result["plan"]["wealth"][0] == result["wealth_cents"] == 7_000_00
+    assert step(result, "payday")["amounts"][0]["target"] != "cash"
 
 
 def test_plan_says_whether_it_is_carried_out(conn, home):
@@ -323,7 +380,42 @@ def test_retirement(conn, home):
     conn.execute("UPDATE plan SET stop_year = 2040, pension_cents = 100000")
     result = plan.overview(conn, TODAY)["retirement"]
     assert result["plan"]["wealth_cents"] > result["drift"]["wealth_cents"]
-    assert result["drift"]["monthly_cents"] == 800_00 + 301_50 + 220_00 - 1_000_00
+    assert result["drift"]["monthly_cents"] == 800_00 + 301_50 + 220_00 - 1_000_00 and result["drift"]["debt_cents"] == 0
+
+
+def test_retirement_with_a_running_loan(conn, home):
+    answer(conn, home)
+    ledger.set_anchor(conn, home["giro"], TODAY, 60_000_00, "manual")
+    conn.execute("UPDATE plan SET stop_year = 2028, pension_cents = 0")
+    without = plan.overview(conn, TODAY)["retirement"]["drift"]
+    ledger.set_anchor(conn, home["loan"], TODAY, -190_000_00, "manual")
+    conn.execute("UPDATE loans SET payment_cents = 100000, rate_millis = 3990, fixed_until = '2035-01-01'")
+    conn.execute("UPDATE recurring SET amount_cents = -100000 WHERE amount_cents = -20000")
+    owing = plan.overview(conn, TODAY)["retirement"]["drift"]
+    # Dieselben Ausgaben, dazu 1.000 Euro Rate. Ohne sie sähe es aus, als reichte das Geld fast doppelt so lange.
+    assert owing["monthly_cents"] == without["monthly_cents"] and 170_000_00 < owing["debt_cents"] < 190_000_00
+    assert 0 < owing["years"] < without["years"]
+
+
+def test_loan_decision_without_an_end_in_sight(conn, home):
+    answer(conn, home)
+    ledger.set_anchor(conn, home["loan"], TODAY, -290_000_00, "manual")
+    conn.execute("UPDATE loans SET payment_cents = 100000, rate_millis = 3990")
+    plan.decide(conn, "loan", True, None)
+    result = plan.overview(conn, TODAY)
+    assert step(result, "loan")["loans"] and step(result, "loan")["after"] is None  # die Seite darf nicht „bezahlt“ sagen
+    conn.execute("UPDATE loans SET rate_millis = 500")
+    result = plan.overview(conn, TODAY)
+    assert "loans" not in step(result, "loan") and result["loans"] == ["Autokredit"] and check(result, "debts")["level"] == "good"
+
+
+def test_decisions_about_deleted_goals_are_ignored(conn, home):
+    """Frühere Fassungen haben sie beim Löschen eines Kontos übrig gelassen."""
+    answer(conn, home)
+    conn.execute("INSERT INTO plan_decisions(kind, accepted, decided_at) VALUES ('date:999', 0, '2026-12-01')")
+    assert all(s["kind"] != "date:999" for s in plan.overview(conn, TODAY)["decided"])
+    plan.forget_deleted_goals(conn)
+    assert conn.execute("SELECT COUNT(*) FROM plan_decisions").fetchone()[0] == 0
 
 
 def test_quarterly_look_back(conn, home):

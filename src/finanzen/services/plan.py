@@ -26,7 +26,6 @@ SHOWN = 3  # Mehr Entscheidungen auf einmal nimmt sich niemand vor.
 CHECK_MONTHS = 3
 MIN_POT_EFFECT = 20_00
 MIN_SPARE = 1000_00
-MIN_LOAN_RATE = 1_000  # tausendstel Prozent. Darunter bringt schnelleres Tilgen fast nichts.
 FIXED_GOOD, FIXED_TIGHT = 50, 60  # Prozent der Einnahmen
 KINDS = ("reserve", "loan", "pot", "spare", "payday")
 
@@ -55,6 +54,7 @@ def save_answers(conn: sqlite3.Connection, today: date, *, income_safe: bool, de
     if reserve_goal_id and goal is None:
         raise PlanError("Dieses Sparziel gibt es nicht mehr.")
     if goal is None:
+        forget_deleted_goals(conn)
         reserve_goal_id = conn.execute(
             "INSERT INTO goals(name, amount_cents, account_id, position, created_at) VALUES ('Notgroschen', ?, ?, 1, ?)",
             (reserve_cents, account_id, now_iso())).lastrowid
@@ -77,6 +77,11 @@ def decide(conn: sqlite3.Connection, kind: str, accepted: bool, amount_cents: in
                  (kind, accepted, amount_cents, now_iso()))
 
 
+def forget_deleted_goals(conn: sqlite3.Connection) -> None:
+    """Entscheidungen zu gelöschten Zielen entfernen. SQLite vergibt deren Nummern neu, sie gälten sonst für ein anderes Ziel."""
+    conn.execute("DELETE FROM plan_decisions WHERE kind LIKE 'date:%' AND CAST(substr(kind, 6) AS INTEGER) NOT IN (SELECT id FROM goals)")
+
+
 # --- Rechnen ----------------------------------------------------------------------------------------
 
 
@@ -85,7 +90,9 @@ class _Plan:
         self.home = home = Household(conn, today)
         self.today = today
         self.answers = answers(conn) or {}
-        self.decisions = {r["kind"]: dict(r) for r in conn.execute("SELECT * FROM plan_decisions")}
+        existing = {f"date:{g['id']}" for g in home.goals["goals"]}
+        self.decisions = {r["kind"]: dict(r) for r in conn.execute("SELECT * FROM plan_decisions")
+                          if r["kind"] in existing or not r["kind"].startswith("date:")}
         # Übriges Geld einzusetzen ist einmalig. Sammelt sich später wieder etwas an, ist neu zu entscheiden.
         if self.accepted("spare") and self.decisions["spare"]["decided_at"][:10] <= add_months(today, -CHECK_MONTHS).isoformat():
             del self.decisions["spare"]
@@ -95,7 +102,7 @@ class _Plan:
         self.advised_cents = home.needed_cents * (self.advised_months or 3)
         self.start = Start(today=today, free_cents=home.free_cents, deposit_cents=home.deposit_cents, loans=home.loans,
                            **home.split(self.answers.get("reserve_goal_id"), self.answers.get("first_goal_id")))
-        self.has_depot = any(a["type"] == "depot" for a in home.accounts.values())
+        self.has_depot = any(a["type"] == "depot" and not a["archived"] for a in home.accounts.values())
         rest = self.answers.get("rest_to_depot")
         self.base = Rules(growth_permille=self.answers.get("growth_permille", 30), rest_to_depot=self.has_depot if rest is None else bool(rest))
 
@@ -109,7 +116,7 @@ class _Plan:
 
     @property
     def early_loans(self) -> list:
-        return [loan for loan in self.start.loans if loan.early and loan.terms.rate_millis >= MIN_LOAN_RATE]
+        return [loan for loan in self.start.loans if loan.early]
 
     @property
     def spare_cents(self) -> int:
@@ -191,11 +198,7 @@ class _Plan:
                 "week_cents": self.pot.limit_cents * 12 // 52, "names": [line.name for line in self.home.wishes[:4]]}
 
     def _spare(self, plan: projection.Result) -> dict:
-        left, targets = self.spare_cents, []
-        for target, cents in (plan.used[0] if plan.used else {}).items():
-            if min(cents, left) > 0:
-                targets.append(self._target(target) | {"cents": min(cents, left)})
-                left -= min(cents, left)
+        targets = [self._target(target) | {"cents": cents} for target, cents in _first_use(plan)[0].items()]
         return {"amount_cents": self.spare_cents, "buffer_cents": self.home.expense_cents, "targets": targets}
 
     def _target(self, target: tuple[str, int | None]) -> dict:
@@ -211,7 +214,7 @@ class _Plan:
         """Was am Tag nach dem Gehalt weggehen soll: der Reihe nach, wofür das freie Geld gebraucht wird."""
         phases: list[dict] = []
         full = 0 if self.today == month_end(self.today) else 1  # Der angebrochene Monat taugt nicht als Betrag.
-        for day, used in list(zip(plan.days[1:], plan.used, strict=True))[full:]:
+        for day, used in list(zip(plan.days[1:], [_first_use(plan)[1], *plan.used[1:]], strict=True))[full:]:
             if not used:
                 continue
             target, _ = max(used.items(), key=lambda item: item[1])
@@ -348,9 +351,23 @@ class _Plan:
         result = {"year": year, "pension_cents": self.answers["pension_cents"]}
         for name, course, more in (("drift", self.drift(months), 0), ("plan", projection.run(self.start, self.rules, months), self.rules.more_cents)):
             need = spending - more - self.answers["pension_cents"]
-            lasts = projection.lasts(course.cash_cents, course.depot_cents, need, self.base.growth_permille)
-            result[name] = {"wealth_cents": course.wealth[-1], "monthly_cents": max(0, need), "years": lasts // 12 if lasts is not None else None}
+            lasts = projection.lasts(course.cash_cents, course.depot_cents, need, self.base.growth_permille, course.loans)
+            result[name] = {"wealth_cents": course.wealth[-1], "debt_cents": sum(loan.debt_cents for loan in course.loans),
+                            "monthly_cents": max(0, need), "years": lasts // 12 if lasts is not None else None}
         return result
+
+
+def _first_use(course: projection.Result) -> tuple[dict, dict]:
+    """Wofür der erste Zeitraum verwendet wird, getrennt nach einmal übrigem Geld vom Konto und dem, was der Monat selbst übrig lässt."""
+    once, monthly, left = {}, {}, course.spare_cents
+    for target, cents in course.used[0].items():
+        part = min(cents, left)
+        left -= part
+        if part:
+            once[target] = part
+        if cents > part:
+            monthly[target] = cents - part
+    return once, monthly
 
 
 def _iso(day: date | None) -> str | None:

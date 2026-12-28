@@ -49,11 +49,9 @@ def main() -> None:
 
 def run(config: Config, browser) -> None:
     instance = Instance(config.data_dir)
-    if not instance.acquire():
-        url = instance.running_url(wait=30)
-        if url is None:
-            raise RuntimeError("Finanzen läuft schon, antwortet aber nicht. Starte den Rechner neu und versuche es noch einmal.")
-        _open(browser, url)
+    running = instance.acquire_or_find(wait=30)
+    if running:
+        _open(browser, running)
         return
     try:
         from .app import create_app

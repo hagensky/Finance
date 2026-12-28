@@ -46,7 +46,8 @@ class Household:
         self.facts = Facts(conn, today)
         # Aus einem Sparziel bezahlt: Das Geld dafür ist schon zurückgelegt und fehlt nicht im Monat.
         self.excluded = {r[0] for r in conn.execute("SELECT transaction_id FROM pot_exclusions")}
-        self.accounts = {r["id"]: r for r in conn.execute("SELECT * FROM accounts WHERE archived = 0")}
+        # Geld für ein Ziel zählt auch dann, wenn das Konto dazu stillgelegt ist.
+        self.accounts = {r["id"]: r for r in conn.execute("SELECT * FROM accounts WHERE archived = 0 OR id IN (SELECT account_id FROM goals)")}
         balances = {i: ledger.balance(today) for i, ledger in load_ledgers(conn, list(self.accounts)).items()}
         self.goals = goals.overview(conn, today)
         # Was nicht zum Vermögen zählt, bleibt auch hier außen vor, es sei denn, dort wird auf ein Ziel gespart.
@@ -212,17 +213,22 @@ class Household:
     def split(self, reserve_goal_id: int | None, first_goal_id: int | None) -> dict:
         """Vermögen nach Aufgabe: Rücklage, Gespartes je Ziel, Depot und was sonst auf den Konten liegt."""
         found = {g["id"]: g for g in self.goals["goals"]}
-        saved_in_depot = sum(g["saved_cents"] for g in found.values() if g["account_id"] in self._of("depot"))
-        saved = sum(g["saved_cents"] for g in found.values())
+        saved: dict[int, int] = defaultdict(int)
+        for g in found.values():
+            saved[g["account_id"]] += g["saved_cents"]
+
+        def unassigned(*types: str) -> int:
+            return sum(self.balances[i] - saved[i] for i in self._of(*types))
+
         others = [g for g in found.values() if g["id"] != reserve_goal_id]
         others.sort(key=lambda g: (g["id"] != first_goal_id, g["target_date"] or "9999", g["id"]))
         reserve = found.get(reserve_goal_id)
         return {
-            "cash_cents": sum(self.balances[i] for i in self._of("giro", "savings", "credit_card", "cash")) - (saved - saved_in_depot),
+            "cash_cents": unassigned("giro", "savings", "credit_card", "cash"),
             "reserve_cents": reserve["saved_cents"] if reserve else 0,
             "reserve_target_cents": reserve["amount_cents"] if reserve else 0,
-            "depot_cents": sum(self.balances[i] for i in self._of("depot")) - saved_in_depot,
-            "other_cents": sum(self.balances[i] for i in self._of("other")) - _total(self.unknown_loans),
+            "depot_cents": unassigned("depot"),
+            "other_cents": unassigned("other") - _total(self.unknown_loans),
             "goals": tuple(Goal(g["id"], g["name"], g["amount_cents"], g["saved_cents"],
                                 date.fromisoformat(g["target_date"]) if g["target_date"] else None) for g in others)}
 

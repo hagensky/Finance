@@ -148,7 +148,7 @@ def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: d
                    p.account_id AS peer
               FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
               LEFT JOIN transactions p ON p.id = t.transfer_peer_id
-             WHERE t.account_id IN ({marks}) AND t.booking_date > ? AND t.booking_date <= ?""",
+             WHERE t.account_id IN ({marks}) AND t.excluded = 0 AND t.booking_date > ? AND t.booking_date <= ?""",
         (*account_ids, today.isoformat(), end.isoformat()),
     ):
         if tx["peer"] in liquid:

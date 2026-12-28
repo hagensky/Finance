@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..services import holdings, ledger
+from ..services import holdings, ledger, plan, recurring
 from ..services.transfers import link_transfers, release_orphans
 from ..textnorm import normalize_iban
 from .deps import Db, require, update_row
@@ -73,11 +73,22 @@ def list_accounts(conn: Db) -> list[dict]:
     return account_overview(conn)
 
 
+def _check_iban(conn, iban: str) -> None:
+    """Importe und Umbuchungen finden das Konto über die IBAN, sie muss eindeutig sein."""
+    if iban and conn.execute("SELECT 1 FROM accounts WHERE iban = ?", (iban,)).fetchone():
+        raise HTTPException(409, "Ein Konto mit dieser IBAN gibt es bereits.")
+
+
+def _reassess(conn) -> None:
+    """Welche Buchungen Umbuchungen sind, hängt von den eigenen Konten ab, und davon wieder die Verträge."""
+    release_orphans(conn)
+    recurring.refresh(conn)
+
+
 @router.post("", status_code=201)
 def create_account(body: AccountIn, conn: Db) -> dict:
     iban = normalize_iban(body.iban)
-    if iban and conn.execute("SELECT 1 FROM accounts WHERE iban = ?", (iban,)).fetchone():
-        raise HTTPException(409, "Ein Konto mit dieser IBAN gibt es bereits.")
+    _check_iban(conn, iban)
     account_id = conn.execute(
         """INSERT INTO accounts(name, type, institution, iban, card_last4, include_in_total, include_in_forecast, note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -87,17 +98,22 @@ def create_account(body: AccountIn, conn: Db) -> dict:
     # Anfangsbestand gilt zu Tagesbeginn, damit Umsätze vom selben Tag mitzählen.
     opening = (body.opening_date or date.today()) - timedelta(days=1)
     ledger.set_anchor(conn, account_id, opening, body.opening_balance_cents, "manual")
-    link_transfers(conn)
+    if link_transfers(conn):
+        recurring.refresh(conn)
     return {"id": account_id}
 
 
 @router.patch("/{account_id}")
 def update_account(account_id: int, body: AccountPatch, conn: Db) -> dict:
-    require(conn, "accounts", account_id, "Konto")
+    current = require(conn, "accounts", account_id, "Konto")
     values = body.model_dump(exclude_unset=True)
     if "iban" in values:
         values["iban"] = normalize_iban(values["iban"])
+        if values["iban"] != current["iban"]:
+            _check_iban(conn, values["iban"])
     update_row(conn, "accounts", account_id, values)
+    if any(name in values and values[name] != current[name] for name in ("iban", "type")):
+        _reassess(conn)
     return {"ok": True}
 
 
@@ -105,7 +121,8 @@ def update_account(account_id: int, body: AccountPatch, conn: Db) -> dict:
 def delete_account(account_id: int, conn: Db) -> dict:
     require(conn, "accounts", account_id, "Konto")
     conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
-    release_orphans(conn)
+    plan.forget_deleted_goals(conn)
+    _reassess(conn)
     return {"ok": True}
 
 

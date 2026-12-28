@@ -74,6 +74,18 @@ class ParsedStatement:
     positions: list[Position] | None = None  # nur bei Depots: der vollständige Bestand
 
 
+def check_one_account(accounts: set[str]) -> None:
+    if len(accounts) > 1:
+        raise StatementError("Die Datei enthält mehrere Konten. Bitte je Konto eine Datei exportieren.")
+
+
+def check_euro(currencies: set[str]) -> None:
+    foreign = sorted(currencies - {"EUR", ""})
+    if foreign:
+        raise StatementError(f"Die Datei enthält Beträge in {' und '.join(foreign)}. Finanzen rechnet nur in Euro, "
+                             "Fremdwährungskonten werden noch nicht unterstützt.")
+
+
 def decode(data: bytes) -> str:
     for encoding in ("utf-8-sig", "cp1252"):
         try:

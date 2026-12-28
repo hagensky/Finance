@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import AfterValidator, BaseModel, Field
 
 from ..db import now_iso
-from ..services import goals, seasonal
+from ..services import goals, plan, seasonal
 from .deps import Db, require, update_row
 
 router = APIRouter(prefix="/api", tags=["Sparziele und Saisonales"])
@@ -37,6 +37,7 @@ def list_goals(conn: Db) -> dict:
 @router.post("/goals", status_code=201)
 def create_goal(body: GoalIn, conn: Db) -> dict:
     check_account(conn, body.account_id)
+    plan.forget_deleted_goals(conn)  # Frühere Fassungen haben beim Löschen eines Kontos welche übrig gelassen.
     return {"id": conn.execute(
         """INSERT INTO goals(name, amount_cents, target_date, account_id, position, created_at)
            VALUES (:name, :amount_cents, :target_date, :account_id,
@@ -66,7 +67,7 @@ def order_goals(body: GoalOrder, conn: Db) -> dict:
 @router.delete("/goals/{goal_id}")
 def delete_goal(goal_id: int, conn: Db) -> dict:
     conn.execute("DELETE FROM goals WHERE id = ?", (goal_id,))
-    conn.execute("DELETE FROM plan_decisions WHERE kind = ?", (f"date:{goal_id}",))
+    plan.forget_deleted_goals(conn)
     return {"ok": True}
 
 

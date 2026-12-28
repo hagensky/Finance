@@ -81,8 +81,8 @@ def dashboard(conn: Db) -> dict:
          for c in contracts for day in recurring.upcoming(c, today, horizon)),
         key=lambda u: (u["date"], u["amount_cents"]))
     uncategorized = conn.execute(
-        "SELECT COUNT(*) FROM transactions t WHERE category_id IS NULL AND excluded = 0 AND review <> 1 "
-        "AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)").fetchone()[0]
+        "SELECT COUNT(*) FROM transactions WHERE excluded = 0 AND review <> 1 AND id IN (SELECT tx_id FROM entries WHERE category_id IS NULL)"
+    ).fetchone()[0]
     recent = (today - timedelta(days=60)).isoformat()
     return {
         "accounts": accounts,

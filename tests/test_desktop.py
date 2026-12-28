@@ -11,6 +11,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date
+from pathlib import Path
 
 import pytest
 from conftest import HEADERS, PASSWORD, make_account, statement, tx
@@ -112,6 +113,23 @@ def test_simultaneous_double_clicks_start_only_once(tmp_path):
     for thread in threads:
         thread.join(10)
     assert not any(t.is_alive() for t in threads)
+
+
+def test_start_while_the_previous_one_is_still_shutting_down(tmp_path):
+    config = Config(data_dir=tmp_path / "daten", desktop=True)
+    leaving = Instance(config.data_dir)
+    assert leaving.acquire()  # antwortet nicht mehr, hält aber noch die Sperre
+    threading.Timer(0.5, leaving.release).start()
+    with running(config) as (url, _):
+        assert ask(url)["setup_required"]
+
+
+def test_start_when_the_running_one_hangs(tmp_path):
+    hanging = Instance(tmp_path / "daten")
+    assert hanging.acquire()
+    with pytest.raises(RuntimeError, match="antwortet aber nicht"):
+        Instance(tmp_path / "daten").acquire_or_find(wait=0.3)
+    hanging.release()
 
 
 def test_two_data_directories_run_side_by_side(tmp_path):
@@ -287,6 +305,46 @@ def test_restore_while_running(client, config, vault, saved):
     assert send(client, "/api/restore", name="../finanzen.db", secret=PASSWORD).status_code == 404
     assert send(client, "/api/restore", config.key_path, secret=PASSWORD).status_code == 409
     assert not [f for f in config.data_dir.iterdir() if f.name.startswith(".unvollstaendig")]
+
+
+@pytest.mark.parametrize("locked", ["finanzen.db", "finanzen.schluessel"])
+def test_restore_changes_nothing_while_a_file_is_locked(client, config, vault, saved, monkeypatch, locked):
+    """Datenbank und Schlüsseldatei passen nur zusammen. Lässt sich eine nicht austauschen, bleibt es bei beiden."""
+    with vault.session() as conn:
+        make_account(conn, "Vorher")
+    before = config.key_path.read_bytes()
+    replace = Path.replace
+
+    def refuse(source, target):
+        if locked in (source.name if source.parent == config.data_dir else "", target.name if source.name == "finanzen.schluessel" else ""):
+            raise PermissionError("in Benutzung")
+        return replace(source, target)
+
+    monkeypatch.setattr("finanzen.services.restore.TRIES", 1)
+    monkeypatch.setattr(Path, "replace", refuse)
+    response = send(client, "/api/restore", saved, secret="altes-passwort")
+    assert response.status_code == 409 and "bleibt alles beim Alten" in response.json()["detail"]
+    monkeypatch.setattr(Path, "replace", replace)
+    assert config.key_path.read_bytes() == before
+    assert client.post("/api/login", json={"password": PASSWORD}).status_code == 200
+    assert [a["name"] for a in client.get("/api/accounts").json()] == ["Vorher"]
+    assert send(client, "/api/restore", saved, secret="altes-passwort").status_code == 200
+
+
+def test_failed_setup_from_a_backup_leaves_nothing_behind(anonymous, config, saved, monkeypatch):
+    replace, calls = Path.replace, []
+
+    def refuse(source, target):
+        if target == config.key_path and len(calls) < 2:
+            calls.append(source)
+            raise PermissionError("in Benutzung")
+        return replace(source, target)
+
+    monkeypatch.setattr("finanzen.services.restore.TRIES", 1)
+    monkeypatch.setattr(Path, "replace", refuse)
+    assert send(anonymous, "/api/setup/restore", saved, secret="altes-passwort").status_code == 409
+    assert anonymous.get("/api/session").json()["setup_required"] and not config.db_path.exists()
+    assert send(anonymous, "/api/setup/restore", saved, secret="altes-passwort").status_code == 200
 
 
 def test_restore_when_the_key_file_is_lost(client, config, vault):

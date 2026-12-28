@@ -107,8 +107,13 @@ def link_transfers(conn: sqlite3.Connection) -> int:
     return found
 
 
+def unlink(conn: sqlite3.Connection, transaction_id: int) -> None:
+    """Umsatz und Gegenbuchung trennen. Was sie dann sind, bestimmt `release_orphans`."""
+    conn.execute("UPDATE transactions SET transfer_peer_id = NULL WHERE id = ? OR transfer_peer_id = ?", (transaction_id, transaction_id))
+
+
 def release_orphans(conn: sqlite3.Connection) -> None:
-    """Umbuchungen ohne Gegenbuchung neu bewerten, nachdem Umsätze oder Konten gelöscht wurden."""
+    """Umbuchungen ohne Gegenbuchung neu bewerten, nachdem sich Umsätze oder Konten geändert haben oder gelöscht wurden."""
     orphans = [r["id"] for r in conn.execute(
         "SELECT id FROM transactions WHERE category_source = 'transfer' AND transfer_peer_id IS NULL")]
     conn.executemany("UPDATE transactions SET category_id = NULL, category_source = NULL WHERE id = ?",

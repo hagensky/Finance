@@ -102,6 +102,38 @@ def test_camt():
     assert s.balance_cents == 50010
 
 
+def test_mt940_with_several_statements():
+    later = samples.MT940.replace(":61:2612", ":61:2701").replace(":60F:C2612", ":60F:C2701").replace(":62F:C2612", ":62F:C2701")
+    both = parse_file(f"{samples.MT940}\r\n{later}".encode())  # zwei Zeiträume desselben Kontos
+    assert len(both.transactions) == 6 and both.balance_date == date(2027, 1, 4)
+    other = later.replace(":25:12030000/0000202051", ":25:12030000/0000777777")
+    with pytest.raises(StatementError, match="mehrere Konten"):
+        parse_file(f"{samples.MT940}\r\n{other}".encode())
+
+
+def test_camt_with_several_accounts():
+    report = samples.CAMT[samples.CAMT.index("<Rpt>"):samples.CAMT.index("</BkToCstmrAcctRpt>")]
+    assert len(parse_file(samples.CAMT.replace(report, report * 2).encode()).transactions) == 6
+    other = report.replace("DE02120300000000202051", "DE75512108001245126199")
+    with pytest.raises(StatementError, match="mehrere Konten"):
+        parse_file(samples.CAMT.replace(report, report + other).encode())
+
+
+@pytest.mark.parametrize("data", [
+    samples.CAMT.replace("EUR", "USD"),
+    samples.CAMT.replace('<Ntry><Amt Ccy="EUR">30.00', '<Ntry><Amt Ccy="USD">30.00', 1),
+    samples.MT940.replace("EUR", "USD"),
+])
+def test_foreign_currency_is_refused_not_taken_for_euros(data):
+    with pytest.raises(StatementError, match="Beträge in USD"):
+        parse_file(data.encode())
+
+
+def test_camt_details_may_name_the_original_currency():
+    paid = samples.CAMT.replace("<TxDtls><Refs>", '<TxDtls><AmtDtls><InstdAmt><Amt Ccy="USD">33.00</Amt></InstdAmt></AmtDtls><Refs>', 1)
+    assert parse_file(paid.encode()).transactions[0].amount_cents == -3000
+
+
 def test_xml_with_external_entity_reads_no_files(tmp_path):
     secret = tmp_path / "geheim.txt"
     secret.write_text("GEHEIM")

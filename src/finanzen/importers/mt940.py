@@ -8,7 +8,7 @@ from datetime import date
 import mt940
 
 from ..money import parse_amount, parse_date, to_cents
-from .base import ParsedStatement, RawTransaction
+from .base import ParsedStatement, RawTransaction, check_euro, check_one_account
 
 # Die Voreinstellungen von mt-940 5.x kleben die IBAN an den Namen und geben zurückgebuchten
 # Gutschriften ("RC") das falsche Vorzeichen.
@@ -59,12 +59,15 @@ def _plain_date(value) -> date:
 def parse(text: str) -> ParsedStatement | None:
     if not looks_like_mt940(text):
         return None
+    # Auszüge mehrerer Tage stehen oft in einer Datei, mehrere Konten ließen sich darin nicht auseinanderhalten.
+    accounts = [a.strip() for a in re.findall(r"^:25:(.+)$", text, re.MULTILINE)]
+    check_one_account({re.sub(r"\s", "", a).upper() for a in accounts})
+    check_euro(set(re.findall(r"^:6[02][FM]:[CD]\d{6}([A-Z]{3})", text, re.MULTILINE)))
     statement = ParsedStatement(format="MT940", transactions=parse_transactions(text))
-    account = re.search(r"^:25:(.+)$", text, re.MULTILINE)
-    if account:
-        iban = re.search(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", account.group(1))
+    if accounts:
+        iban = re.search(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", accounts[0])
         statement.iban = iban.group(0) if iban else ""
-        statement.account_name = f"Konto {account.group(1).strip()[-10:]}"
+        statement.account_name = f"Konto {accounts[0][-10:]}"
     closing = re.findall(r"^:62F:([CD])(\d{6})[A-Z]{3}([\d,]+)", text, re.MULTILINE)
     if closing:
         sign, day, amount = max(closing, key=lambda c: c[1])

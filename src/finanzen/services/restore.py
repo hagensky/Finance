@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -12,6 +13,8 @@ from .. import db
 from ..keyfile import sync_folder
 from ..vault import Vault, VaultError
 from . import backup
+
+TRIES = 20  # im Abstand von einer Zehntelsekunde
 
 
 @dataclass
@@ -48,13 +51,43 @@ def restore(current: Vault, source: Path, secret: str) -> Restored:
         with current.replacing():
             previous = backup.archive_current(current, staged)
             try:
-                db.remove(current.path, only_side_files=True)
-                # Die Datenbank zuerst: Ist sie noch in Benutzung, scheitert es hier, bevor sich etwas geändert hat.
-                staged.path.replace(current.path)
-                staged.key_path.replace(current.key_path)
+                _exchange(current, staged, folder)
             except PermissionError as exc:
-                raise VaultError("Die Datenbank ist noch in Benutzung. Bitte zuerst die Anwendung beenden.") from exc
+                raise VaultError("Eine Datei ist gerade in Benutzung, deshalb bleibt alles beim Alten. Bitte versuche es gleich noch "
+                                 "einmal. Läuft Finanzen noch an anderer Stelle, beende es dort zuerst.") from exc
             sync_folder(current.path.parent)
             # Erst wenn sich der neue Stand an seinem Platz öffnen lässt, ist die Wiederherstellung gelungen.
             current.unlock_with_any(secret)
     return Restored(recovery_key, previous)
+
+
+def _exchange(current: Vault, staged: Vault, folder: Path) -> None:
+    """Datenbank und Schlüsseldatei gehören zusammen: Entweder wechseln beide, oder es bleibt bei den bisherigen."""
+    aside = folder / "bisher"
+    aside.mkdir()
+    first_one, moved = not current.path.exists(), []
+    try:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            path = current.path.with_name(f"{current.path.name}{suffix}")
+            if path.exists():
+                _move(path, aside / path.name)
+                moved.append(path)
+        _move(staged.path, current.path)
+        _move(staged.key_path, current.key_path)
+    except OSError:
+        if first_one:
+            current.path.unlink(missing_ok=True)  # Ohne ihre Schlüsseldatei ließe sie sich nicht öffnen.
+        for path in moved:
+            _move(aside / path.name, path)
+        raise
+
+
+def _move(source: Path, target: Path) -> None:
+    """Unter Windows hält etwa ein Virenscanner eine Datei manchmal kurz offen, dann gelingt es gleich danach."""
+    for _ in range(TRIES):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    source.replace(target)

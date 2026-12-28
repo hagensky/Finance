@@ -6,7 +6,7 @@ from sqlcipher3 import dbapi2 as sqlite3
 
 from . import categories, marks, orders
 from .categorize import after_rule_change, recategorize
-from .transfers import link_transfers
+from .transfers import link_transfers, release_orphans, unlink
 
 
 def new_transactions(conn: sqlite3.Connection, ids: list[int]) -> int:
@@ -21,6 +21,18 @@ def new_transactions(conn: sqlite3.Connection, ids: list[int]) -> int:
     if ids:
         categories.create_obvious(conn)
     return transfers
+
+
+def changed_transaction(conn: sqlite3.Connection, transaction_id: int, moved: bool) -> None:
+    """Nach geänderten Angaben alles neu bestimmen, was daran hängt und nicht von Hand gesetzt ist.
+
+    `moved`: Betrag oder Datum sind anders, eine Gegenbuchung passt dann womöglich nicht mehr.
+    """
+    if moved:
+        unlink(conn, transaction_id)
+    release_orphans(conn)
+    recategorize(conn, [transaction_id])
+    new_transactions(conn, [transaction_id])
 
 
 def rules_changed(conn: sqlite3.Connection) -> int:

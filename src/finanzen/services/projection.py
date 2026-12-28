@@ -16,6 +16,7 @@ from .schedule import add_months, month_end, month_start
 
 NEAR_MONTHS = 12
 MAX_MONTHS = 60 * 12
+MIN_LOAN_RATE = 1_000  # tausendstel Prozent. Darunter bringt schnelleres Tilgen fast nichts.
 
 
 @dataclass(frozen=True)
@@ -27,8 +28,8 @@ class Loan:
 
     @property
     def early(self) -> bool:
-        """Während einer Zinsbindung ist vorzeitiges Zurückzahlen meist nur begrenzt erlaubt."""
-        return self.terms.fixed_until is None
+        """Ob sich vorzeitiges Zurückzahlen lohnt. Während einer Zinsbindung ist es meist nur begrenzt erlaubt."""
+        return self.terms.fixed_until is None and self.terms.rate_millis >= MIN_LOAN_RATE
 
 
 @dataclass(frozen=True)
@@ -73,8 +74,10 @@ class Result:
     at_due: dict[int, int] = field(default_factory=dict)  # Ziel → Erspartes am Termin, wenn es dann nicht reicht
     used: list[dict] = field(default_factory=list)  # je Monat: wofür das freie Geld verwendet wurde
     empty_on: date | None = None  # ab hier reicht das Geld auf dem Konto nicht mehr
+    spare_cents: int = 0  # davon im ersten Zeitraum: was schon vorher ohne Aufgabe auf dem Konto lag
     cash_cents: int = 0  # am Ende, mit Rücklage und Gespartem
     depot_cents: int = 0
+    loans: tuple[Loan, ...] = ()  # am Ende noch offen, mit der Restschuld von dann
 
 
 class _Money:
@@ -107,6 +110,11 @@ class _Money:
         if owed and not sum(self.debts):
             self.result.paid_off = day
 
+    def finish(self, cash_cents: int) -> Result:
+        self.result.cash_cents, self.result.depot_cents = cash_cents, self.depot
+        self.result.loans = tuple(replace(loan, debt_cents=debt) for loan, debt in zip(self.start.loans, self.debts, strict=True) if debt > 0)
+        return self.result
+
 
 def _periods(today: date, months: int):
     """Rest des laufenden Monats und danach volle Monate: (Tag davor, letzter Tag, Tage, Tage des ganzen Monats)."""
@@ -123,7 +131,7 @@ def run(start: Start, rules: Rules, months: int) -> Result:
     """Alles, was übrig bleibt, bekommt eine Aufgabe."""
     result = Result([start.today], [_wealth(start)])
     money = _Money(start, rules, result)
-    spare = min(rules.spare_cents, max(0, start.cash_cents))
+    spare = result.spare_cents = min(rules.spare_cents, max(0, start.cash_cents))
     cash, reserve = start.cash_cents - spare, start.reserve_cents
     saved = {g.id: g.saved_cents for g in start.goals}
     open_goals = list(start.goals)
@@ -182,8 +190,7 @@ def run(start: Start, rules: Rules, months: int) -> Result:
         result.used.append(dict(used))
         result.days.append(last)
         result.wealth.append(cash + reserve + sum(saved.values()) + money.depot + start.other_cents - sum(money.debts))
-    result.cash_cents, result.depot_cents = cash + reserve + sum(saved.values()), money.depot
-    return result
+    return money.finish(cash + reserve + sum(saved.values()))
 
 
 def drift(start: Start, growth_permille: int, saving_cents: int, expected: dict[int, date | None], months: int) -> Result:
@@ -215,8 +222,7 @@ def drift(start: Start, growth_permille: int, saving_cents: int, expected: dict[
             result.empty_on = last
         result.days.append(last)
         result.wealth.append(total + money.depot + start.other_cents - sum(money.debts))
-    result.cash_cents, result.depot_cents = total, money.depot
-    return result
+    return money.finish(total)
 
 
 def _wealth(start: Start) -> int:
@@ -224,17 +230,28 @@ def _wealth(start: Start) -> int:
             - sum(loan.debt_cents for loan in start.loans))
 
 
-def lasts(cash_cents: int, depot_cents: int, monthly_cents: int, growth_permille: int) -> int | None:
-    """Volle Monate, die das Geld bei dieser Entnahme reicht. None: länger als sechzig Jahre."""
-    if monthly_cents <= 0:
-        return None
+def lasts(cash_cents: int, depot_cents: int, monthly_cents: int, growth_permille: int, loans: tuple[Loan, ...] = ()) -> int | None:
+    """Volle Monate, die das Geld bei dieser Entnahme reicht. None: länger als sechzig Jahre.
+
+    Die Raten noch offener Kredite kommen dazu, bis sie bezahlt sind. Eine negative Entnahme heißt, dass jeden Monat etwas übrig bleibt.
+    """
     factor = (1 + growth_permille / 1000) ** (1 / 12) - 1
+    debts = [loan.debt_cents for loan in loans]
     depot_cents += min(0, cash_cents)  # Ein Minus auf den Konten ist zuerst auszugleichen.
+    cash_cents = max(0, cash_cents)
     for month in range(MAX_MONTHS):
+        if monthly_cents <= 0 and not any(debts):
+            return None
+        needed = monthly_cents
+        for index, loan in enumerate(loans):
+            owed = debts[index] + monthly_interest(debts[index], loan.terms.rate_millis)
+            paid = min(loan.terms.payment_cents, owed)
+            debts[index] = owed - paid
+            needed += paid
         depot_cents += round(max(0, depot_cents) * factor)
-        from_cash = min(monthly_cents, max(0, cash_cents))
+        from_cash = min(needed, cash_cents)
         cash_cents -= from_cash
-        depot_cents -= monthly_cents - from_cash
+        depot_cents -= needed - from_cash
         if depot_cents < 0:
             return month
     return None

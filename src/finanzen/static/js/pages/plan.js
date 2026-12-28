@@ -164,10 +164,11 @@ function describe(s, data) {
     case "loan": {
       const loans = names(s.loans.map((l) => l.name));
       const sooner = s.before && s.after ? months(s.after, s.before) : 0;
+      const otherwise = s.late && data.drift.goals[s.late.id]; // null: so weiter wie bisher nie
       return {
         title: s.goal ? `Erst ${s.loans.length > 1 ? "die Kredite" : `den Kredit „${loans}“`} bezahlen, dann auf „${s.goal.name}“ sparen` : `${loans} schneller abbezahlen`,
         text: `Was sonst zurückgelegt würde, tilgt ${s.loans.length > 1 ? "die Kredite" : "den Kredit"}${s.near.length ? `, sobald das Geld für ${name(s.near)} beisammen ist` : ""}. Danach ist auch die Rate frei${s.goal ? ` und fließt in „${s.goal.name}“` : ""}. Gespartes bringt weniger Zinsen, als ${s.loans.length > 1 ? "die Kredite kosten" : "der Kredit kostet"}.`,
-        note: `${s.late ? `Der Termin ${monthLong(s.late.due)} für „${s.late.name}“ ist ${data.drift.goals[s.late.id] > s.late.due ? "auch ohne diesen Schritt nicht zu halten. Bis dahin liegen dann" : "damit nicht zu halten. Bis dahin liegen"} etwa ${eur0(Math.round(s.late.at_due_cents / 10000) * 10000)} bereit. ` : ""}Frag vorher deine Bank: Für vorzeitiges Zurückzahlen eines Ratenkredits darf sie bis zu 1 % verlangen.`,
+        note: `${s.late ? `Der Termin ${monthLong(s.late.due)} für „${s.late.name}“ ist ${!otherwise || otherwise > s.late.due ? "auch ohne diesen Schritt nicht zu halten. Bis dahin liegen dann" : "damit nicht zu halten. Bis dahin liegen"} etwa ${eur0(Math.round(s.late.at_due_cents / 10000) * 10000)} bereit. ` : ""}Frag vorher deine Bank: Für vorzeitiges Zurückzahlen eines Ratenkredits darf sie bis zu 1 % verlangen.`,
         effect: [eur0(s.saved_cents), `weniger Zinsen${sooner > 0 ? `, schuldenfrei ${count(sooner, "Monat", "Monate")} früher` : ""}`],
         smaller: s.late, no: s.goal ? `„${s.goal.name}“ ist mir wichtiger` : "Nicht für mich" };
     }
@@ -228,13 +229,20 @@ function Decided({ s, data, act, setDialog }) {
   const goal = kind === "date" && data.goals.find((g) => String(g.id) === s.kind.split(":")[1]);
   const title = { reserve: "Größere Rücklage", loan: "Kredite vor den Zielen bezahlen", pot: no ? "Ein Topf für freie Wünsche" : `Topf für freie Wünsche: ${eur0(s.limit_cents ?? s.chosen_cents)} im Monat`,
     spare: "Geld ohne Aufgabe einsetzen", payday: "Dauerauftrag am Tag nach dem Gehalt", date: `Termin für „${goal?.name || "ein gelöschtes Ziel"}“ ändern` }[kind];
-  const state = no ? "Nicht übernommen, zählt unten nicht mit." : kind === "loan" ? (s.after ? `Schuldenfrei im ${monthLong(s.after)}${s.saved_cents ? `, ${eur0(s.saved_cents)} weniger Zinsen` : ""}.` : "Alles bezahlt.")
+  const state = no ? "Nicht übernommen, zählt unten nicht mit." : kind === "loan" ? loanState(s, data)
     : kind === "pot" ? `${s.effect_cents ? `Bringt ${eur0(s.effect_cents)} im Monat gegenüber dem bisherigen Schnitt.` : "Du liegst im Schnitt schon darunter."}`
     : kind === "payday" ? paydayState(s)
     : kind === "spare" ? (s.amount_cents ? `Noch nicht eingesetzt. Vorgesehen sind ${names(s.targets.slice(0, 3).map((t) => `${eur0(t.cents)} ${targetText(t)}`))}.` : "Erledigt.") : "";
   return html`<li class="finding"><div class="grow"><span class="finding-name">${title}</span>${state && html`<span class="hint">${state}</span>`}</div>
     <span class="row">${kind === "pot" && !no && html`<button class="quiet small" onClick=${() => setDialog(["pot", s])}>Ändern</button>`}${kind === "payday" && !no && s.amounts && html`<button class="quiet small" onClick=${() => setDialog(["payday", s])}>Beträge</button>`}
       <button class="quiet small" onClick=${() => act(send(`/decisions/${s.kind}`, "DELETE"), "Wieder offen.")}>Zurücknehmen</button></span></li>`;
+}
+
+function loanState(s, data) {
+  const saved = s.saved_cents > 0 && eur0(s.saved_cents);
+  if (s.after) return `Schuldenfrei im ${monthLong(s.after)}${saved ? `, ${saved} weniger Zinsen` : ""}.`;
+  if (s.loans) return `Auch in zehn Jahren ist noch nicht alles abbezahlt.${saved ? ` Bis dahin sparst du ${saved} Zinsen.` : ""}`;
+  return data.loans.length ? "Zurzeit gibt es keinen Kredit, bei dem sich schnelleres Abbezahlen lohnt." : "Alles bezahlt.";
 }
 
 function paydayState(s) {
@@ -333,7 +341,14 @@ function OutlookCard({ data, onEdit }) {
   const series = [["Mit Plan", INCOME, plan], ["So weiter", "var(--muted-series)", drift]].map(([label, color, s]) => ({ label, color, points: days.map((date, i) => ({ date, value: s.wealth[i] })) }));
   const assume = `Angenommen: Einnahmen und Preise wie heute, ${a.growth_permille ? `${decimal1(a.growth_permille / 10)} % Wertzuwachs im Jahr im Depot` : "kein Wertzuwachs im Depot"}, Konten ohne Zinsen, jedes Ziel wird einmal gekauft, sobald das Geld da ist.`;
   const r = data.retirement;
-  const later = (x) => (x.wealth_cents <= 0 ? "wäre dann nichts mehr da" : `wären dann ${thousand(x.wealth_cents)} da. ${x.monthly_cents ? `Bei ${eur0(x.monthly_cents)} Entnahme im Monat${r.pension_cents ? " zusätzlich zur Rente" : ""} reicht das ${x.years == null ? "länger als 60 Jahre" : count(x.years, "Jahr", "Jahre")}` : "Die Rente deckt deine Ausgaben schon allein"}`);
+  const later = (x) => {
+    const there = x.wealth_cents + x.debt_cents, debts = x.debt_cents > 0;
+    const owed = debts ? ` und noch ${thousand(x.debt_cents)} Schulden offen` : "";
+    if (there <= 0) return `wäre dann nichts mehr da${owed}`;
+    const long = x.years == null ? "länger als 60 Jahre" : count(x.years, "Jahr", "Jahre");
+    return `wären dann ${thousand(there)} da${owed}. ${x.monthly_cents ? `Bei ${eur0(x.monthly_cents)} Entnahme im Monat${r.pension_cents ? " zusätzlich zur Rente" : ""}${debts ? " und den Kreditraten" : ""} reicht das ${long}`
+      : debts ? `Die Rente deckt deine Ausgaben ohne die Kreditraten. Mit ihnen reicht das ${long}` : "Die Rente deckt deine Ausgaben schon allein"}`;
+  };
   return html`<${ChartCard} class="outlook-card" title=${gain >= 100000 ? `In zehn Jahren rund ${thousand(gain)} mehr` : "Was in zehn Jahren daraus wird"} subtitle=${`${assume}${data.open.length + data.more ? " Noch offene Vorschläge sind eingerechnet." : ""}`}
       legend=${series} actions=${html`<button class="small" onClick=${onEdit}>Annahmen ändern</button>`}
       table=${{ head: ["Jahresende", "So weiter", "Mit Plan"], rows: days.map((d, i) => [d, i]).filter(([d]) => d.slice(5, 7) === "12").map(([d, i]) => [d.slice(0, 4), eur0(drift.wealth[i]), eur0(plan.wealth[i])]) }}>
