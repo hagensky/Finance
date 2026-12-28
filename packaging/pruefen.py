@@ -200,6 +200,13 @@ class Check:
         expect(page.get_by_role("cell", name="DKB-Umsatzliste.csv")).to_have_count(0)
         page.get_by_role("link", name="Demo verlassen").click()
         expect(page.get_by_role("heading", name="Willkommen")).to_be_visible()
+        page.get_by_role("button", name="Rundgang starten").click()  # führt aus der Anmeldeseite geradewegs hinein
+        tour = page.get_by_role("region", name="Rundgang")
+        expect(tour.get_by_role("heading")).to_contain_text("1 von ")
+        tour.get_by_role("button", name="Rundgang beenden").click()
+        expect(tour).to_have_count(0)
+        page.get_by_role("link", name="Demo verlassen").click()
+        expect(page.get_by_role("heading", name="Willkommen")).to_be_visible()
         assert not (self.data / "finanzen.db").exists()
         self.done("Demo neu begonnen und verlassen, eigene Daten unberührt")
 
