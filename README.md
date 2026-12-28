@@ -17,7 +17,7 @@ uv run finanzen --demo   # erfundene Konten, simulierte Bank, kein Passwort
 
 ## Die ersten Schritte
 
-Zum Ausprobieren gibt es eine Demo mit erfundenen Konten, einer simulierten Bank und Beispieldateien für den Import. Sie öffnet sich direkt aus der Anwendung, auf der Startseite oder unter „Einstellungen“, und bleibt von den eigenen Daten getrennt.
+Zum Ausprobieren gibt es eine Demo mit erfundenen Konten, einer simulierten Bank und Beispieldateien für den Import. Sie öffnet sich direkt aus der Anwendung, auf der Startseite oder unter „Einstellungen“, und bleibt von den eigenen Daten getrennt. Ein Rundgang zeigt dort die wichtigsten Stellen.
 
 1. **Passwort festlegen.** Es verschlüsselt deine Daten und hat nichts mit dem Online-Banking zu tun. Danach erscheint ein Wiederherstellungsschlüssel. Bewahre ihn getrennt vom Rechner auf.
 2. **Umsätze hereinholen.** Am schnellsten geht der Datei-Import: bei der DKB die Umsatzliste als CSV herunterladen und auf die Seite „Datei-Import“ ziehen.

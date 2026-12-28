@@ -10,14 +10,16 @@ import { contractName } from "./contracts.js";
 import { GoalLine } from "./goals.js";
 import { NewCategoryNotice } from "./review.js";
 import { SavingsCard } from "./savings.js";
+import { FirstSteps } from "./steps.js";
 
 export function Dashboard({ params }) {
   const { data: board, error, reload } = useApi("/dashboard");
   const { session } = useStore();
   if (error) return html`<${Notice} kind="error">${error}<//>`;
   if (!board) return html`<${Spinner} />`;
-  if (!board.accounts.length) return html`<${Welcome} session=${session} />`;
+  if (!board.accounts.length) return html`<${Welcome} session=${session} steps=${board.first_steps} reload=${reload} />`;
   return html`<${PageHead} title="Übersicht"><a class="button" href=${link("bank")}><${Icon} name="bank" />Umsätze abrufen</a><//>
+    ${board.first_steps && html`<${FirstSteps} steps=${board.first_steps} reload=${reload} />`}
     <${Notices} board=${board} reload=${reload} />
     <div class="grid">
       <${NetWorthCard} board=${board} />
@@ -30,7 +32,7 @@ export function Dashboard({ params }) {
     <${PeriodSection} params=${params} />`;
 }
 
-const Welcome = ({ session }) => html`<${PageHead} title="Willkommen" topic="erste-schritte" text="Noch sind keine Konten angelegt. Es gibt drei Wege, die sich beliebig kombinieren lassen." />
+const Welcome = ({ session, steps, reload }) => html`<${PageHead} title="Willkommen" topic="erste-schritte" text="Noch sind keine Konten angelegt. Es gibt drei Wege, die sich beliebig kombinieren lassen." />
   <div class="grid">
     ${[
       ["bank", "bank", "DKB verbinden", "Konten und Umsätze per FinTS direkt abrufen. Dafür ist einmalig eine kostenlose Registrierungsnummer nötig."],
@@ -39,7 +41,8 @@ const Welcome = ({ session }) => html`<${PageHead} title="Willkommen" topic="ers
     ].map(([page, icon, title, text]) => html`<section class="card span-4 stack" key=${page}><h2 class="row"><${Icon} name=${icon} />${title}</h2>
       <p class="muted">${text}</p><div><a class="button primary" href=${link(page)}>${title}</a></div></section>`)}
   </div>
-  ${session.demo_offered && html`<section class="card demo-offer"><div><h2>Erst einmal nur umsehen?</h2><p class="muted">In der Demo sind Konten, Umsätze und eine simulierte Bank schon eingerichtet. Deine eigenen Daten bleiben davon getrennt.</p></div><${DemoButton} session=${session} /></section>`}`;
+  ${session.demo_offered && html`<section class="card demo-offer"><div><h2>Erst einmal nur umsehen?</h2><p class="muted">In der Demo sind Konten, Umsätze und eine simulierte Bank schon eingerichtet. Deine eigenen Daten bleiben davon getrennt.</p></div><div class="row"><${DemoButton} session=${session} /><${DemoButton} session=${session} tour>Rundgang starten<//></div></section>`}
+  ${steps && html`<${FirstSteps} steps=${steps} reload=${reload} />`}`;
 
 function Notices({ board, reload }) {
   const contract = (id) => [link("vertraege", { id }), "Zum Vertrag"];
@@ -66,7 +69,7 @@ function GoalsCard() {
 
 function NetWorthCard({ board }) {
   const change = board.total_cents - board.total_month_ago_cents;
-  return html`<section class="card span-4">
+  return html`<section class="card span-4" data-tour="vermoegen">
     <header class="card-head"><h2>Gesamtvermögen</h2><a href=${link("konten")}>Konten</a></header>
     <div class="hero">${eur0(board.total_cents)}</div>
     <p class=${`stat-delta ${change > 0 ? "good" : ""}`}>${signed(change, eur0)} in 30 Tagen</p>

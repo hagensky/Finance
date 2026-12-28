@@ -45,7 +45,7 @@ function Setup({ session, onDone, onRestore, onQuit }) {
     <${FormError} error=${error} />
     <button class="primary" disabled=${busy}>${busy ? "Einen Moment …" : "Passwort festlegen"}</button>
     <div class="row login-links"><button type="button" class="quiet" onClick=${onRestore}>Ich habe schon eine Sicherung</button><${QuitButton} onQuit=${onQuit} /></div>
-    ${session.demo_offered && html`<div class="login-demo"><p><strong>Erst einmal nur umsehen?</strong> Das geht ohne Passwort und ohne Bankverbindung.</p><${DemoButton} session=${session} /></div>`}
+    ${session.demo_offered && html`<div class="login-demo"><p><strong>Erst einmal nur umsehen?</strong> Das geht ohne Passwort und ohne Bankverbindung.</p><div class="row"><${DemoButton} session=${session} /><${DemoButton} session=${session} tour>Rundgang starten<//></div></div>`}
   <//>`;
 }
 

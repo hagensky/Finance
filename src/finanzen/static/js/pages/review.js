@@ -40,7 +40,7 @@ export function Review() {
     ${question ? html`<div aria-busy=${busy || loading}><p class="muted" aria-live="polite">Noch ${count(total, "Frage", "Fragen")}${question.older ? " zu älteren Umsätzen" : ""}</p></div>
         <${Question} key=${question.ids[0]} question=${question} answer=${answer} create=${create} reject=${reject} busy=${busy} last=${queue.length === 1}
           onLater=${() => setLater({ ...later, [question.ids[0]]: Math.max(0, ...Object.values(later)) + 1 })} onUndo=${data.undo ? undo : null} />`
-    : html`<section class="card"><p class="empty">Nichts zu prüfen, alle neuen Umsätze sind zugeordnet.</p></section>`}
+    : html`<section class="card" data-tour="frage"><p class="empty">Nichts zu prüfen, alle neuen Umsätze sind zugeordnet.</p></section>`}
     ${!data.older_count && html`<section class="card demo-offer"><div><h2>Ältere Umsätze durchgehen</h2>
       <p class="muted">Freiwillig: Finanzen sucht frühere automatische Zuordnungen heraus, bei denen es heute zweifelt oder anders entscheiden würde. Geändert wird nur, was du beantwortest.</p></div>
       <button onClick=${() => older(true)} disabled=${busy}>Ältere Umsätze prüfen</button></section>`}
@@ -103,7 +103,7 @@ function Question({ question, answer, create, reject, onLater, onUndo, busy, las
   const many = question.ids.length > 1;
   const fresh = question.new_category;
   const modes = [...(question.varied || question.each_time ? ["learn"] : []), "always", "once", ...(question.repeatable ? ["ask"] : [])];
-  return html`<section class="card question" aria-labelledby="frage">
+  return html`<section class="card question" data-tour="frage" aria-labelledby="frage">
     <header class="card-head"><div><h2 id="frage">${question.name || question.examples[0].purpose || "Ohne Namen"}</h2>
         <p>${many ? `${count(question.ids.length, "Umsatz", "Umsätze")} von ${dateDe(question.first_date)} bis ${dateDe(question.last_date)}` : dateDe(question.last_date)}</p></div>
       <strong class=${`stat-value ${question.incoming ? "positive" : ""}`}>${signed(question.total_cents)}</strong></header>

@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..services import categories, recurring, reports, review
+from ..services import categories, first_steps, recurring, reports, review
 from ..services import forecast as forecast_service
 from .accounts import account_overview
 from .deps import Accounts, Db, require, update_row
@@ -94,6 +94,7 @@ def dashboard(conn: Db) -> dict:
         "uncategorized_count": uncategorized,
         "review": review.open_count(conn),
         "new_categories": categories.notices(conn),
+        "first_steps": first_steps.state(conn) if first_steps.is_visible(conn) else None,
         "suggested_count": sum(c["status"] == "suggested" for c in contracts),
         "price_changes": [
             {"name": c["name"], "recurring_id": c["id"], **c["price_change"]} for c in contracts

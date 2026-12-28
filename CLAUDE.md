@@ -29,6 +29,9 @@ uv run ruff check src tests
   - `rules.py` und `marks.py`: Regeln vergeben Kategorie, Schlagwort und Steuer-Merker. Was von Hand gesetzt oder entfernt wurde, ändern sie nicht.
   - `orders.py`: Zahlungen von PayPal und Amazon erklären vorhandene Umsätze (`transactions.merchant`), sie sind selbst keine Umsätze. `enrich.py` legt fest, was nach neuen Umsätzen nacheinander läuft.
   - `receipts.py`: Belege als Inhalt in der Datenbank, nie als Datei daneben. Das Format wird am Inhalt erkannt; angenommen wird nur, was der Browser nicht als Code ausführt. Hochladen ohne Formular, weil Formulare größere Dateien lesbar zwischenlagern.
+  - `learning.py`: lernt aus Zuordnungen von Hand, bei jedem Lauf neu aus der Datenbank, gespeichert ist kein Modell. `review.py` stellt Fragen, wo die Entscheidung zweifelhaft ist. Lieber fragen als still falsch zuordnen.
+  - `categories.py` und `../usual.py`: gebräuchliche Kategorien, die erst bei Bedarf entstehen. Jede lässt sich zurücknehmen, Abgelehntes kommt nicht wieder.
+  - `first_steps.py`: Checkliste auf der Übersicht. Was sich an den Daten erkennen lässt, wird nie gespeichert.
   - `savings.py`: Sparpotenzial. Hinweise werden bei jedem Aufruf neu berechnet, gespeichert ist nur, was der Benutzer entschieden hat (`savings_hidden`, `savings_plans`, `categories.need`). Was Vorgemerktes noch bringt, ergibt sich aus den aktuellen Ausgaben, `before_cents` dient nur dem Rückblick. Keine Urteile und keine Preisvergleiche, dafür müssten Daten den Rechner verlassen.
   - `amortization.py`: Tilgungsplan ohne Datenbank, `loans.py` wendet ihn auf Kreditkonten an.
 - `src/finanzen/api/`: dünne HTTP-Schicht
@@ -36,6 +39,8 @@ uv run ruff check src tests
 - `src/finanzen/demo.py`: erfundene Daten und simulierte Bank, `demo_files.py` passende Beispieldateien für den Import. `demo_space.py` hängt die Demo als zweite, vollständig getrennte Anwendung unter `/demo/` ein. Adressen im Frontend deshalb immer relativ. Im Serverbetrieb gibt es sie nicht, weil sie keine Anmeldung hat.
 - `packaging/`: Installationsprogramm für Windows (PyInstaller, Inno Setup). `.github/workflows/windows.yml` baut es und spielt es mit `pruefen.py` auf echtem Windows durch.
 - `src/finanzen/static/`: Oberfläche ohne Build-Schritt (Preact + htm als eine mitgelieferte Datei)
+  - `js/help-texts.js`: alle Hilfetexte, Begriffserklärungen und die Checkliste. Neue Seiten und Funktionen brauchen hier einen Text, `tests/test_help.py` prüft Seiten, Ziele und Namen der Knöpfe. Anleitungen stehen nur hier, nicht zusätzlich in `docs/`.
+  - `js/tour.js`: Rundgang durch die Demo. Die gezeigten Stellen tragen `data-tour`, `packaging/pruefen.py` geht alle Stationen durch.
 
 ## Regeln im Code
 

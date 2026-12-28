@@ -10,7 +10,7 @@ export const TOPICS = [
   // --- Einrichten -------------------------------------------------------------------------------------
   { id: "erste-schritte", group: "Einrichten", title: "Die ersten Schritte", pages: [], words: "anfangen beginnen einrichten start neu checkliste demo rundgang",
     text: [
-      "Du brauchst mindestens ein Konto und seine Umsätze. Alles andere ergibt sich daraus oder kann warten.",
+      "Du brauchst mindestens ein Konto und seine Umsätze. Alles andere ergibt sich daraus oder kann warten. Auf der *Übersicht* steht das alles als Checkliste. Was Finanzen selbst erkennt, ist dort schon abgehakt.",
       { steps: [
         "Umsätze hereinholen. Am schnellsten geht es mit einer Datei deiner Bank unter *Datei-Import*. Das Konto entsteht dabei von selbst.",
         "Weitere Konten auf demselben Weg ergänzen. Was keine Datei hat, zum Beispiel Bargeld, legst du unter *Konten* an.",
@@ -20,7 +20,8 @@ export const TOPICS = [
         "Eine Sicherung herunterladen und auf einem USB-Stick aufbewahren.",
       ] },
       "Den direkten Abruf bei der Bank kannst du später einrichten. Die Nummer dafür solltest du aber gleich beantragen, sie braucht zwei bis drei Wochen.",
-      "Zum Üben gibt es die Demo mit erfundenen Konten. Dort zeigt dir ein Rundgang in wenigen Minuten, wo was zu finden ist.",
+      "Die Checkliste kannst du ausblenden. Unter *Einstellungen* holst du sie zurück.",
+      "Zum Üben gibt es die Demo mit erfundenen Konten. Dort zeigt dir ein Rundgang in wenigen Minuten, wo was zu finden ist. Du startest ihn oben auf der Seite *Hilfe*.",
     ], to: [["", "Zur Übersicht"], ["import", "Zum Datei-Import"]], see: ["import", "konten", "registrierungsnummer", "sicherung"] },
 
   { id: "konten", group: "Einrichten", title: "Konten anlegen", pages: ["konten"], words: "girokonto tagesgeld kreditkarte depot kredit bargeld portemonnaie archivieren löschen gesamtvermögen alltagskonto iban",
@@ -342,6 +343,7 @@ export const TOPICS = [
         "*Darstellung*: hell, dunkel oder wie dein Rechner.",
         "*Warnschwelle im Forecast*: Fällt das Geld auf den Alltagskonten voraussichtlich unter diesen Betrag, warnt dich der Forecast. Ein guter Wert ist, was du als Puffer auf dem Girokonto haben möchtest.",
         "*Neue Kategorien*: ob Finanzen fehlende Kategorien selbst anlegt oder erst fragt.",
+        "*Erste Schritte*: die Checkliste auf der Übersicht zeigen oder ausblenden.",
         "*Passwort ändern* und *Wiederherstellungsschlüssel*: Den Schlüssel kann niemand nachträglich anzeigen, nur durch einen neuen ersetzen.",
         "*Sicherungen*: herunterladen und einspielen.",
         "*Demo*: alles mit erfundenen Daten ausprobieren, getrennt von deinen eigenen.",
@@ -372,4 +374,17 @@ export const TERMS = {
   kaufwert: ["Kaufwert", "Was du für deine Wertpapiere insgesamt bezahlt hast. Der Unterschied zum heutigen Wert ist dein Gewinn oder Verlust."],
   zinsbindung: ["Zinsbindung", "So lange gilt der vereinbarte Zinssatz. Danach verhandelst du für den Rest neu, dann kann die Rate steigen oder sinken."],
   verzichtbar: ["Verzichtbar", "Ausgaben, über die du frei entscheiden kannst, etwa Restaurants. Das ist kein Urteil. Es hilft nur zu sehen, wo Spielraum ist."],
+};
+
+// Checkliste „Erste Schritte“: [Titel, Erklärung, Seite, Hilfethema]. Was erledigt ist, weiß services/first_steps.py.
+export const FIRST_STEPS = {
+  recovery: ["Wiederherstellungsschlüssel aufbewahrt", "Ausgedruckt oder im Passwortmanager, nicht nur auf diesem Rechner.", "einstellungen", "passwort"],
+  account: ["Erstes Konto angelegt", "Es entsteht beim Import von selbst, oder du legst es von Hand an.", "konten", "konten"],
+  transactions: ["Umsätze importiert oder abgerufen", "Am schnellsten mit einer Datei deiner Bank.", "import", "import"],
+  balance: ["Kontostand geprüft", "Vergleiche jeden Betrag mit dem, was deine Bank anzeigt.", "konten", "kontostand"],
+  categories: ["Kategorien durchgesehen", "Beantworte die offenen Fragen und sieh nach, ob dir Kategorien fehlen.", "pruefen", "zuordnung"],
+  contracts: ["Verträge geprüft", "Bestätige, was regelmäßig kommt. Darauf baut der Forecast auf.", "vertraege", "vertraege"],
+  backup: ["Sicherung heruntergeladen", "Und auf einen USB-Stick gelegt, falls der Rechner kaputtgeht.", "einstellungen", "sicherung"],
+  plan: ["Budget oder Sparziel festgelegt", "Wenn du dir etwas vornehmen möchtest.", "budgets", "budgets"],
+  bank: ["Bank verbunden", "Die Nummer dafür braucht zwei bis drei Wochen, beantrage sie am besten gleich.", "bank", "registrierungsnummer"],
 };

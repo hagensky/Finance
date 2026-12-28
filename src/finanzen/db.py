@@ -554,6 +554,10 @@ MIGRATIONS: list[str] = [
     """
     CREATE TABLE category_rejections (key TEXT PRIMARY KEY) WITHOUT ROWID;
     """,
+    # 12 – Wer die Anwendung schon benutzt, bekommt die Checkliste „Erste Schritte“ nicht ungefragt.
+    """
+    INSERT INTO settings(key, value) SELECT 'first_steps_visible', '0' WHERE EXISTS (SELECT 1 FROM accounts);
+    """,
 ]
 
 

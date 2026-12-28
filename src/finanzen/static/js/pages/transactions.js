@@ -74,6 +74,7 @@ export function Transactions({ params }) {
   const sortHead = (key, label, numeric) => html`<th class=${numeric ? "num" : ""} aria-sort=${sort === key ? "descending" : sort === `-${key}` ? "ascending" : null}>
     <button class="sort" onClick=${() => set({ sort: sort === key ? `-${key}` : key })}>${label}${sort === key ? " ↓" : sort === `-${key}` ? " ↑" : ""}</button></th>`;
   const items = data?.items || [];
+  const sample = Math.max(0, items.findIndex((t) => t.category_id && !t.transfer_peer_id)); // zeigt der Rundgang
   const extraFilter = params.recurring_id ? `Vertrag: ${items[0]?.recurring_name || "…"}` : params.import_id ? "Nur aus einem Import"
     : params.payee ? `Empfänger wie „${(items[0]?.counterparty_key === params.payee ? items[0].counterparty : items[0]?.merchant) || params.payee}“` : params.direct ? "Ohne Unterkategorien" : null;
   const active = keys.some((k) => params[k]) || params.period;
@@ -115,7 +116,7 @@ export function Transactions({ params }) {
         <thead><tr><th class="col-check"><input type="checkbox" aria-label="Alle auf dieser Seite auswählen" checked=${items.every((t) => selected.has(t.id))}
             onChange=${(e) => setSelected(new Set(e.target.checked ? items.map((t) => t.id) : []))} /></th>
           ${sortHead("date", "Datum")}${sortHead("counterparty", "Empfänger oder Auftraggeber")}<th>Kategorie</th><th class="col-account">Konto</th>${sortHead("amount", "Betrag", true)}</tr></thead>
-        <tbody>${items.map((t) => html`<tr key=${t.id} class=${`clickable ${t.excluded ? "faded" : ""}`} onClick=${(e) => !e.target.closest("button, input, a") && setOpen(t)}>
+        <tbody>${items.map((t, i) => html`<tr key=${t.id} data-tour=${i === sample ? "umsatz" : null} class=${`clickable ${t.excluded ? "faded" : ""}`} onClick=${(e) => !e.target.closest("button, input, a") && setOpen(t)}>
           <td class="col-check"><input type="checkbox" aria-label="Auswählen" checked=${selected.has(t.id)} onChange=${() => toggle(t.id)} /></td>
           <td class="col-date">${dateDe(t.booking_date)}</td>
           <td class="col-main"><div><button class="link tx-name" style="color:inherit" onClick=${() => setOpen(t)}>${txName(t) || t.booking_type || "Ohne Namen"}</button>

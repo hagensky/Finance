@@ -94,7 +94,7 @@ export function Forecast({ params }) {
         note=${(d) => eventsOn.has(d) && eventsOn.get(d).slice(0, 4).map((e) => html`<div key=${e.name}>${e.name} ${signed(e.amount_cents, eur0)}</div>`)} />
     <//>
     <div class="grid"><${Calculation} full=${net} wealth=${wealth} change=${change} /><${Comparison} data=${data} full=${net} /></div>
-    <section class="card"><header class="card-head"><div><h2>Was wäre, wenn …</h2><p>Annahmen durchspielen. Sie werden nicht gespeichert.</p></div></header>
+    <section class="card" data-tour="was-waere-wenn"><header class="card-head"><div><h2>Was wäre, wenn …</h2><p>Annahmen durchspielen. Sie werden nicht gespeichert.</p></div></header>
       <div class="scenario">
         <${Field} label=${`Variable Ausgaben: ${variable > 0 ? "+" : ""}${String(variable).replace("-", "\u2212")} %`} hint=${`${eur0(data.baseline.scenario_expense_cents)} statt ${eur0(data.baseline.expense_cents)} im Monat`}>
           <input type="range" min="-50" max="50" step="5" value=${variable} onInput=${(e) => setVariable(Number(e.target.value))} /><//>

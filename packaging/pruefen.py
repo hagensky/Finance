@@ -176,6 +176,7 @@ class Check:
         page.get_by_role("button", name="Mit erfundenen Daten ausprobieren").click()
         expect(page.get_by_text("Gesamtvermögen")).to_be_visible()
         self.picture("demo", page)
+        self.tour(page)
         page.get_by_role("link", name="Datei-Import").click()
         page.get_by_role("listitem").filter(has_text="Girokonto der DKB").get_by_role("button", name="Einlesen").click()
         page.get_by_role("button", name="5 Umsätze übernehmen").click()
@@ -202,6 +203,41 @@ class Check:
         assert not (self.data / "finanzen.db").exists()
         self.done("Demo neu begonnen und verlassen, eigene Daten unberührt")
 
+    def tour(self, page: Page) -> None:
+        """Alle Stationen des Rundgangs. Jede muss ihre Stelle finden, sie zeigen und bedienbar lassen."""
+        tour = page.get_by_role("region", name="Rundgang")
+        expect(tour).to_have_count(0)  # startet nie von selbst
+        page.get_by_role("button", name="Rundgang starten").click()
+        count, seen = 0, set()
+        while True:
+            count += 1
+            heading = tour.get_by_role("heading")
+            expect(heading).to_contain_text(f"{count} von ")
+            total = int(heading.inner_text().split(" von ")[1].split()[0])
+            page.wait_for_function("""() => {
+                const ring = document.querySelector(".tour-ring:not([hidden])"), card = document.querySelector(".tour");
+                if (card?.dataset.missing) throw new Error(`Rundgang findet die Stelle „${card.dataset.missing}“ nicht`);
+                if (!ring) return false;
+                const at = ring.getBoundingClientRect(), covered = card.getBoundingClientRect();
+                return at.width > 20 && at.height > 20 && at.top > -20 && at.top + 30 < covered.top;
+            }""")
+            seen.add(heading.inner_text())
+            if count == 2:
+                page.locator('[data-tour="umsatz"] .chip').click()  # Die gezeigte Stelle lässt sich benutzen.
+                expect(page.locator(".picker input")).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(page.locator(".picker")).to_have_count(0)
+                expect(tour).to_be_visible()
+            if count == total:
+                break
+            tour.get_by_role("button", name="Weiter").press("Enter")
+        assert len(seen) == total >= 8
+        tour.get_by_role("button", name="Zurück", exact=True).press("Enter")
+        expect(tour.get_by_role("heading")).to_contain_text(f"{total - 1} von ")
+        page.keyboard.press("Escape")
+        expect(tour).to_have_count(0)
+        self.done(f"Rundgang mit {total} Stationen")
+
     def first_steps(self, page: Page, url: str) -> None:
         page.goto(url)
         expect(page.get_by_role("heading", name="Willkommen")).to_be_visible()
@@ -217,8 +253,24 @@ class Check:
         expect(page.get_by_role("heading", name="Dein Wiederherstellungsschlüssel")).to_be_visible()
         page.locator("input[type=checkbox]").check()
         page.get_by_role("button", name="Weiter").click()
+        self.checklist(page)
         page.get_by_role("link", name="Datei importieren").click()
         self.done("Passwort und Wiederherstellungsschlüssel eingerichtet")
+
+    def checklist(self, page: Page) -> None:
+        """Neue Benutzer sehen die Checkliste. Sie lässt sich abhaken, ausblenden und zurückholen."""
+        steps = page.locator(".first-steps")
+        expect(steps).to_contain_text("0 von 7 erledigt")
+        self.picture("erste-schritte", page)
+        steps.get_by_label("Wiederherstellungsschlüssel aufbewahrt").first.check()
+        expect(steps).to_contain_text("1 von 7 erledigt")
+        steps.get_by_role("button", name="Ausblenden").click()
+        expect(steps).to_have_count(0)
+        page.get_by_role("link", name="Einstellungen").click()
+        page.get_by_label("Checkliste auf der Übersicht zeigen").check()
+        page.get_by_role("link", name="Übersicht").click()
+        expect(steps).to_contain_text("1 von 7 erledigt")
+        self.done("Checkliste abgehakt, ausgeblendet und zurückgeholt")
 
     def use(self, page: Page) -> None:
         """Alles, was auf mitgelieferte Bibliotheken angewiesen ist, einmal anfassen."""

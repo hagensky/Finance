@@ -10,12 +10,6 @@ const COLUMNS = {
   amazon: [["date", "Bestelldatum *"], ["name", "Artikel *"], ["amount", "Betrag *"], ["shipped", "Versanddatum"], ["currency", "Währung"], ["status", "Status"], ["reference", "Bestellnummer"], ["parcel", "Sendungsnummer"]],
 };
 
-export const OrderHelp = () => html`<details class="card"><summary>Was steckt hinter „PayPal“ und „Amazon“?</summary>
-  <p style="margin-top:10px">Auf dem Kontoauszug steht oft nur PayPal oder Amazon. Mit einer Datei von dort zeigt Finanzen, was du bei wem gekauft hast, und kann es besser zuordnen. Es entstehen keine zusätzlichen Umsätze.</p>
-  <h3 style="margin-top:12px">PayPal</h3><ol><li>Im Browser bei PayPal anmelden und zu den Berichten oder Kontoauszügen gehen.</li><li>Unter „Aktivitäten herunterladen“ den Zeitraum wählen und als Format CSV.</li><li>Sobald PayPal den Bericht bereitstellt, herunterladen und hier ablegen.</li></ol>
-  <h3 style="margin-top:12px">Amazon</h3><ol><li>Bei Amazon unter „Mein Konto“ die eigenen Daten anfordern, dort „Meine Bestellungen“ wählen.</li><li>Amazon schickt nach einiger Zeit eine E-Mail mit dem Link zum Herunterladen.</li><li>Die ZIP-Datei hier ablegen, sie muss nicht entpackt werden.</li></ol>
-  <p class="hint">PayPal und Amazon benennen diese Seiten gelegentlich um.</p></details>`;
-
 /** Vorschau einer Datei von PayPal oder Amazon. */
 export function OrderPreview({ file, provider, onClose, onDone, onStatement }) {
   const [preview, setPreview] = useState(null);

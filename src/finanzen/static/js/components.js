@@ -315,13 +315,14 @@ export function resolvePeriod({ period, from, to }) {
 }
 
 /** Öffnet die Demo mit erfundenen Daten, getrennt von den eigenen. Erscheint nur, wo es sie gibt. `page` ist die Seite, mit der sie beginnt. */
-export function DemoButton({ session, page = "", class: extra = "", children = "Mit erfundenen Daten ausprobieren" }) {
+/** Öffnet die Demo, mit `tour` gleich den Rundgang darin. */
+export function DemoButton({ session, page = "", tour, class: extra = "", children = "Mit erfundenen Daten ausprobieren" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   if (!session.demo_offered) return null;
   const open = async () => {
     setBusy(true);
-    try { await api("/demo", { method: "POST" }); location.href = `demo/${link(page)}`; } catch (e) { setError(e.message); }
+    try { await api("/demo", { method: "POST" }); location.href = `demo/${link(page, { rundgang: tour ? 1 : "" })}`; } catch (e) { setError(e.message); }
     setBusy(false);
   };
   return html`<${FormError} error=${error} /><button type="button" class=${extra} disabled=${busy} onClick=${open}>${busy ? "Demo wird vorbereitet …" : children}</button>`;
@@ -334,6 +335,19 @@ export function PageHead({ title, text, topic, children }) {
   return html`<header class="page-head"><div><div class="page-title"><h1>${title}</h1>
       ${help && html`<button class="help-button" aria-label="Hilfe zu dieser Seite" title="Hilfe zu dieser Seite" onClick=${() => showHelp(help)}>?</button>`}</div>${text && html`<p>${text}</p>`}</div>
     <div class="page-actions">${children}</div></header>`;
+}
+
+/** Escape für etwas, das neben der Seite offen steht. Liegt etwas anderes darüber, schließt sich zuerst das. */
+export function useEscape(run, above = "") {
+  useEffect(() => {
+    const escape = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(`dialog[open], .picker, .term-box > span, .dropdown[open]${above}`)) return;
+      e.preventDefault(); // ein Tastendruck schließt nur eines
+      run();
+    };
+    addEventListener("keydown", escape, true); // vor allen anderen, solange das Obere noch da ist
+    return () => removeEventListener("keydown", escape, true);
+  }, [run]);
 }
 
 /** Kleines „i“ neben einem Begriff aus `TERMS`. Erklärt beim Darüberfahren, Anklicken und mit der Tastatur, Escape schließt. */

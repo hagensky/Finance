@@ -1,4 +1,4 @@
-import { Icon, Modal, PageHead } from "../components.js";
+import { DemoButton, Icon, Modal, PageHead, useEscape, useStore } from "../components.js";
 import { GROUPS, TOPICS } from "../help-texts.js";
 import { count, html, link, replaceRoute, useEffect, useRef, useState } from "../util.js";
 
@@ -24,11 +24,7 @@ export function HelpPanel({ id, onTopic, onClose }) {
   const topic = TOPICS.find((t) => t.id === id);
   const head = useRef(null);
   useEffect(() => { head.current.focus(); head.current.closest("aside").scrollTo(0, 0); }, [id]);
-  useEffect(() => {
-    const escape = (e) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], .picker")) onClose(); };
-    addEventListener("keydown", escape);
-    return () => removeEventListener("keydown", escape);
-  }, [onClose]);
+  useEscape(onClose);
   // Auf schmalen Bildschirmen verdeckt die Hilfe die Seite, dann macht „Dorthin“ sie zu.
   const go = () => matchMedia("(max-width: 760px)").matches && onClose();
   return html`<aside class="help-panel" aria-label="Hilfe">
@@ -62,12 +58,14 @@ function search(text) {
 }
 
 export function Help({ params }) {
+  const { session, startTour } = useStore();
   const [text, setText] = useState("");
   const topic = TOPICS.find((t) => t.id === params.thema);
   const open = (id) => { setText(""); location.hash = link("hilfe", { thema: id }); scrollTo(0, 0); };
   const entry = (t, line) => html`<li key=${t.id}><button class="link" onClick=${() => open(t.id)}>${t.title}</button>${line && html`<p class="hint">${line}</p>`}</li>`;
   const found = search(text);
-  return html`<${PageHead} title="Hilfe" text="Kurze Anleitungen zu allem, was Finanzen kann. Auf jeder Seite öffnet das „?“ neben der Überschrift das passende Thema." />
+  return html`<${PageHead} title="Hilfe" text="Kurze Anleitungen zu allem, was Finanzen kann. Auf jeder Seite öffnet das „?“ neben der Überschrift das passende Thema.">
+      ${session.demo ? html`<button onClick=${startTour}>Rundgang starten</button>` : html`<${DemoButton} session=${session} tour>Rundgang in der Demo starten<//>`}<//>
     <input type="search" class="help-search" placeholder="Wonach suchst du? Zum Beispiel: Kontostand, Aktien, neuer Rechner" aria-label="Hilfe durchsuchen" value=${text} onInput=${(e) => setText(e.target.value)} />
     ${text.trim().length > 1 ? html`<section class="card" aria-live="polite"><header class="card-head"><h2>${found.length ? count(found.length, "Thema gefunden", "Themen gefunden") : "Nichts gefunden"}</h2></header>
         ${found.length ? html`<ul class="help-links results">${found.map(({ topic: t, line }) => entry(t, line))}</ul>` : html`<p class="muted">Versuche es mit einem einzelnen Wort oder sieh in der Übersicht nach.</p>`}</section>`

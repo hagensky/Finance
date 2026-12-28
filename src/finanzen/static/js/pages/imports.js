@@ -2,7 +2,7 @@ import { api } from "../api.js";
 import { AccountSelect, Check, Field, FormError, Icon, Notice, PageHead, Spinner, confirmAction, toast, useStore } from "../components.js";
 import { count, dateDe, dateTimeDe, eur, html, link, signed, useApi, useRef, useState } from "../util.js";
 import { receiptWarning } from "../receipts.js";
-import { OrderHelp, OrderOverview, OrderPreview } from "./orders.js";
+import { OrderOverview, OrderPreview } from "./orders.js";
 
 const COLUMNS = [
   ["booking_date", "Buchungsdatum *"], ["amount", "Betrag *"], ["debit", "Soll (falls getrennt)"], ["credit", "Haben (falls getrennt)"], ["counterparty", "Empfänger oder Auftraggeber"],
@@ -12,9 +12,14 @@ const STATES = {
   new: "Neu", duplicate: "Schon vorhanden", merge: "Ergänzt eigenen Eintrag", similar: "Wohl schon vorhanden",
 };
 
+const GUIDES = [
+  ["import", "So kommst du an die Datei deiner Bank", "Am Beispiel der DKB, bei anderen Banken geht es ähnlich."],
+  ["paypal-amazon", "Was steckt hinter „PayPal“ und „Amazon“?", "Mit einer Datei von dort siehst du, was du bei wem gekauft hast."],
+];
+
 export function Imports() {
   const { data: history, reload } = useApi("/imports");
-  const { session, reload: reloadStore } = useStore();
+  const { session, showHelp, reload: reloadStore } = useStore();
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
@@ -73,9 +78,7 @@ export function Imports() {
     ${orders ? html`<${OrderPreview} key=${`${orders.file.name}${orders.provider}`} ...${orders} onClose=${close} onDone=${ordersDone} onStatement=${() => send(orders.file, { as_statement: true })} />`
     : preview ? html`<${Preview} key=${file.name} file=${file} preview=${preview} busy=${busy} update=${(changes) => send(file, changes)} onClose=${close} onDone=${done} onOrders=${(provider) => { const from = file; close(); setOrders({ file: from, provider }); }} />` : html`<${Dropzone} busy=${busy} onFile=${send} />
       ${session.demo && html`<${SampleFiles} busy=${busy} onFile=${send} onError=${setError} />`}
-      <details class="card"><summary>So kommst du bei der DKB an die Datei</summary><ol style="margin-top:10px">
-        <li>Im Browser bei der DKB anmelden und das Konto oder die Karte öffnen.</li><li>Zeitraum wählen, dann bei den Umsätzen auf „Export“ oder das Download-Symbol gehen und CSV wählen.</li>
-        <li>Die Datei hier ablegen. Überschneidungen mit früheren Importen sind unproblematisch, Doppeltes wird erkannt.</li></ol></details><${OrderHelp} />`}
+      <section class="card"><ul class="simple-list">${GUIDES.map(([topic, title, text]) => html`<li key=${topic}><div class="grow">${title}<span class="hint">${text}</span></div><button class="small" onClick=${() => showHelp(topic)}>Anleitung</button></li>`)}</ul></section>`}
     <${OrderOverview} version=${ordersVersion} />
     <section class="card"><header class="card-head"><h2>Bisherige Importe und Abrufe</h2></header>
       ${!history ? html`<${Spinner} />` : !history.length ? html`<p class="empty">Noch nichts importiert.</p>` : html`<div class="table-scroll"><table>
@@ -90,7 +93,7 @@ function SampleFiles({ busy, onFile, onError }) {
   const read = async (name) => {
     try { onFile(new File([await (await fetch(`api/demo/files/${name}`)).blob()], name)); } catch { onError("Die Beispieldatei ließ sich nicht laden."); }
   };
-  return html`<section class="card"><header class="card-head"><div><h2>Beispieldateien</h2><p>Erfunden und passend zu den Konten der Demo. Heruntergeladen kannst du sie auch selbst oben ablegen.</p></div></header>
+  return html`<section class="card" data-tour="beispieldateien"><header class="card-head"><div><h2>Beispieldateien</h2><p>Erfunden und passend zu den Konten der Demo. Heruntergeladen kannst du sie auch selbst oben ablegen.</p></div></header>
     <ul class="simple-list">${(data || []).map((f) => html`<li key=${f.name}><div class="grow">${f.title}<span class="hint">${f.text}</span></div>
       <a href=${`api/demo/files/${f.name}`} download>Herunterladen</a><button class="small" disabled=${busy} onClick=${() => read(f.name)}>Einlesen</button></li>`)}</ul></section>`;
 }

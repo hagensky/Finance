@@ -9,7 +9,7 @@ export function Settings() {
   if (error) return html`<${Notice} kind="error">${error}<//>`;
   if (!data) return html`<${Spinner} />`;
   return html`<${PageHead} title="Einstellungen" />
-    <div class="grid"><div class="span-6 stack"><${Appearance} /><${LowBalance} value=${data.low_balance_cents} /><${NewCategories} value=${data.new_categories_ask_first} />${!session.demo && html`<${Password} /><${RecoveryKey} />`}</div>
+    <div class="grid"><div class="span-6 stack"><${Appearance} /><${LowBalance} value=${data.low_balance_cents} /><${NewCategories} value=${data.new_categories_ask_first} />${!session.demo && html`<${Checklist} value=${data.first_steps_visible} />`}${!session.demo && html`<${Password} /><${RecoveryKey} />`}</div>
       <div class="span-6 stack"><${Backups} />${session.demo_offered && html`<section class="card stack"><h2>Demo</h2><p>Alles gefahrlos ausprobieren, mit erfundenen Konten, einer simulierten Bank und Beispieldateien für den Import. Deine eigenen Daten bleiben davon getrennt.</p><div><${DemoButton} session=${session}>Demo öffnen<//></div></section>`}<section class="card stack" style="gap:8px"><h2>Über diese Anwendung</h2><p class="muted">Version ${session.version}</p><p>Alle Daten liegen in <code>${data.data_dir}</code></p>
         <p class="hint">Datenbank und Sicherungen sind verschlüsselt. Heruntergeladene Kontoauszüge und exportierte CSV-Dateien sind es nicht, sie schützt nur eine verschlüsselte Festplatte (BitLocker, FileVault, LUKS).</p></section></div></div>`;
 }
@@ -34,16 +34,25 @@ function LowBalance({ value }) {
     <${Field} label="Warnen, wenn das Geld auf den Alltagskonten unter diesen Betrag fällt"><${MoneyInput} value=${amount} onChange=${setAmount} /><//><${FormError} error=${error} /><div><button class="primary" disabled=${busy}>Speichern</button></div></form>`;
 }
 
-function NewCategories({ value }) {
-  const [ask, setAsk] = useState(value);
-  const change = async (next) => {
-    setAsk(next);
-    try { await api("/settings", { method: "PUT", body: { new_categories_ask_first: next } }); toast("Gespeichert."); }
-    catch (e) { setAsk(!next); toast(e.message, { kind: "error" }); }
+/** Einstellung mit Häkchen, die sofort gespeichert wird. */
+function useSwitch(key, value) {
+  const [on, setOn] = useState(value);
+  const change = async (e) => {
+    const next = e.target.checked;
+    setOn(next);
+    try { await api("/settings", { method: "PUT", body: { [key]: next } }); toast("Gespeichert."); } catch (error) { setOn(!next); toast(error.message, { kind: "error" }); }
   };
+  return { checked: on, onChange: change };
+}
+
+const Checklist = ({ value }) => html`<section class="card stack"><h2>Erste Schritte</h2>
+  <${Check} label="Checkliste auf der Übersicht zeigen" hint="Führt durch die Einrichtung, vom ersten Konto bis zur Sicherung." ...${useSwitch("first_steps_visible", value)} /></section>`;
+
+function NewCategories({ value }) {
+  const ask = useSwitch("new_categories_ask_first", value);
   return html`<section class="card stack"><h2>Neue Kategorien</h2>
     <p class="muted">Fehlt für mehrere ähnliche Umsätze eine gebräuchliche Kategorie, zum Beispiel Kfz-Steuer oder Nachhilfe, legt Finanzen sie als Unterkategorie an und sagt dir Bescheid.</p>
-    <${Check} label="Neue Kategorien immer erst vorschlagen" hint="Dann entsteht keine ohne deine Zustimmung." checked=${ask} onChange=${(e) => change(e.target.checked)} /></section>`;
+    <${Check} label="Neue Kategorien immer erst vorschlagen" hint="Dann entsteht keine ohne deine Zustimmung." ...${ask} /></section>`;
 }
 
 function Password() {
@@ -77,10 +86,10 @@ function Backups() {
   const { data, reload } = useApi("/backups");
   const [restoring, setRestoring] = useState(null); // Name aus der Liste, "" für eine Datei
   const { busy, error, submit } = useSubmit(async () => { await api("/backups", { method: "POST" }); await reload(); toast("Sicherung angelegt."); });
-  return html`<section class="card stack"><div class="row spread"><h2>Sicherungen</h2><button class="small" disabled=${busy} onClick=${submit}>Jetzt sichern</button></div>
+  return html`<section class="card stack" data-tour="sicherungen"><div class="row spread"><h2>Sicherungen</h2><button class="small" disabled=${busy} onClick=${submit}>Jetzt sichern</button></div>
     <p class="muted">Vor jedem Import und Bankabruf wird automatisch gesichert, die letzten 20 bleiben erhalten. Lade ab und zu eine herunter und lege sie auf ein anderes Laufwerk.</p><${FormError} error=${error} />
     ${data?.length ? html`<ul class="simple-list">${data.slice(0, 8).map((b) => html`<li key=${b.name}><span class="grow" title=${b.name}>${backupLabel(b.name)}</span>${!b.encrypted && html`<span class="tag warning">Unverschlüsselt</span>`}<span class="muted">${fileSize(b.size)}</span>
-      <a href=${`api/backups/${b.name}`} download>Herunterladen</a>${!session.demo && html`<button class="link" onClick=${() => setRestoring(b.name)}>Einspielen</button>`}</li>`)}</ul>` : html`<p class="empty">Noch keine Sicherung.</p>`}
+      <a href=${`api/backups/${b.name}`} download onClick=${() => api("/first-steps/backup", { method: "PUT", body: { done: true } }).catch(() => {})}>Herunterladen</a>${!session.demo && html`<button class="link" onClick=${() => setRestoring(b.name)}>Einspielen</button>`}</li>`)}</ul>` : html`<p class="empty">Noch keine Sicherung.</p>`}
     ${!session.demo && html`<div><button onClick=${() => setRestoring("")}>Sicherung aus Datei einspielen</button></div>`}
     ${restoring != null && html`<${RestoreDialog} name=${restoring} onClose=${() => setRestoring(null)} />`}</section>`;
 }

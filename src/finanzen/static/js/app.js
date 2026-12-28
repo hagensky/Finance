@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { Icon, Notice, Overlays, Spinner, Store, confirmAction, toast } from "./components.js";
-import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary, useRef, useState } from "./util.js";
+import { html, link, readRoute, render, replaceRoute, useCallback, useEffect, useErrorBoundary, useRef, useState } from "./util.js";
 import { Login, RenewRecoveryKey, ShowRecoveryKey } from "./pages/login.js";
 import { Dashboard } from "./pages/dashboard.js";
 import { Transactions } from "./pages/transactions.js";
@@ -19,6 +19,7 @@ import { Depot } from "./pages/depot.js";
 import { Loan } from "./pages/loan.js";
 import { Settings } from "./pages/settings.js";
 import { Help, HelpPanel } from "./pages/help.js";
+import { Tour } from "./tour.js";
 
 // [Adresse, Titel, Symbol, Komponente]
 const PAGES = [
@@ -69,6 +70,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const [shared, setShared] = useState(null);
   const [renewing, setRenewing] = useState(false);
   const [help, setHelp] = useState(null); // Thema, das gerade am Rand steht
+  const [station, setStation] = useState(null); // Rundgang, nur in der Demo
+  const startTour = useCallback(() => setStation(0), []);
   const opener = useRef(null);
   const showHelp = useCallback((id) => { opener.current ??= document.activeElement; setHelp(id); }, []);
   const closeHelp = useCallback(() => { setHelp(null); opener.current?.focus(); opener.current = null; }, []);
@@ -82,6 +85,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
   }, []);
+  // „Rundgang starten“ außerhalb der Demo führt mit diesem Zusatz hierher.
+  useEffect(() => { if (route.params.rundgang) { replaceRoute(route.page, {}); if (session.demo) startTour(); } }, [route]);
   const current = [...PAGES, ...ADMIN, ...SUB_PAGES].find((p) => p[0] === route.page) || PAGES[0];
   const marked = SUB_PAGES.includes(current) ? current[2] : current[0];
   useEffect(() => {
@@ -89,8 +94,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
     scrollTo(0, 0);
   }, [current[0]]);
 
-  return html`<${Store.Provider} value=${{ accounts: [], categories: [], tags: [], taxTypes: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey, page: current[0], showHelp }}>
-    ${renewing ? html`<div class="login"><div class="card"><${Spinner} text="Demo wird neu angelegt …" /></div></div>` : html`<div class=${`shell ${help ? "with-help" : ""}`}>
+  return html`<${Store.Provider} value=${{ accounts: [], categories: [], tags: [], taxTypes: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey, page: current[0], showHelp, startTour }}>
+    ${renewing ? html`<div class="login"><div class="card"><${Spinner} text="Demo wird neu angelegt …" /></div></div>` : html`<div class=${`shell ${help ? "with-help" : ""} ${station == null ? "" : "with-tour"}`}>
       <nav class="sidebar" aria-label="Hauptmenü">
         <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
         ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${marked} />`)}
@@ -102,10 +107,11 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
       </nav>
       <div>
         ${session.demo && html`<div class="demo-bar"><span><strong>Demo:</strong> Alles hier ist erfunden${session.embedded ? " und getrennt von deinen Daten" : ""}. Änderungen werden beim Beenden verworfen.</span>
-          ${session.embedded && html`<span class="row"><button class="link" onClick=${() => startOver(setRenewing)}>Von vorn beginnen</button><a class="button small" href="../">Demo verlassen</a></span>`}</div>`}
+          <span class="row">${station == null && html`<button class="link" onClick=${startTour}>Rundgang starten</button>`}${session.embedded && html`<button class="link" onClick=${() => startOver(setRenewing)}>Von vorn beginnen</button><a class="button small" href="../">Demo verlassen</a>`}</span></div>`}
         <main>${shared ? html`<${Page} key=${`${current[0]}${marked === "konten" ? route.params.id || "" : ""}`} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
       </div>
       ${help && html`<${HelpPanel} id=${help} onTopic=${setHelp} onClose=${closeHelp} />`}
+      ${station != null && html`<${Tour} page=${current[0]} station=${station} onStation=${setStation} onEnd=${() => setStation(null)} showHelp=${showHelp} />`}
     </div>`}
     <${Overlays} />
   <//>`;

@@ -77,7 +77,7 @@ function Matrix({ data, loading, range, accounts }) {
       table=${{ head: ["Monat", current.name], rows: months.map((m, i) => [monthLong(m), eur(current.values[i])]) }}>
       <${ColumnChart} months=${months} height=${220} label=${`${current.name} je Monat`} onSelect=${(m) => showMonth(current.kind, current.category_id, m)}
         series=${[{ label: current.name, color: current.kind === "income" ? INCOME : EXPENSE, values: current.values }]} /><//>
-    <section class="card" aria-busy=${loading}><header class="card-head"><div><h2>Alle Kategorien</h2><p>Beträge in Euro</p></div></header><div class="table-scroll"><table class="matrix plain-hover">
+    <section class="card" data-tour="auswertung" aria-busy=${loading}><header class="card-head"><div><h2>Alle Kategorien</h2><p>Beträge in Euro</p></div></header><div class="table-scroll"><table class="matrix plain-hover">
       <thead><tr><th>Kategorie</th>${months.map((m) => html`<th class="num" key=${m}>${monthTick(m)}</th>`)}<th class="num">Ø Monat</th><th class="num">Summe</th></tr></thead>
       <tbody>${section("income", "Einnahmen")}${section("expense", "Ausgaben")}
         <tr class="total"><td><span style="padding-left:24px">Überschuss</span></td>${net.map((v, i) => html`<td class=${`num ${v > 0 ? "positive" : ""}`} key=${i}>${signed(v, euros)}</td>`)}

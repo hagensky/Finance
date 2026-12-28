@@ -14,6 +14,7 @@ from .banking.base import Challenge, FetchedAccount, FetchResult, Interaction
 from .importers.base import ParsedStatement, Position, RawTransaction
 from .importers.orders import OrderFile, OrderItem, RawOrder
 from .services import (
+    first_steps,
     holdings,
     ingest,
     ledger,
@@ -282,6 +283,7 @@ def load(conn: sqlite3.Connection, today: date | None = None) -> None:
     if conn.execute("SELECT 1 FROM accounts LIMIT 1").fetchone():
         return
     today = today or date.today()
+    db.set_setting(conn, first_steps.VISIBLE, "0")  # in der Demo ist alles eingerichtet
     rng = random.Random(20)
     giro = _giro(today, rng)
     card, settlements = _card(today, rng)
