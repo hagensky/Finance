@@ -63,9 +63,9 @@ function Comparison({ data, loading, accounts }) {
   return html`<div class=${`stats ${loading ? "busy" : ""}`}>
       <${Stat} label="Einnahmen" value=${eur0(totals.income_cents)} delta=${delta("income_cents")} hint=${`${year - 1}: ${eur0(before.income_cents)}`} />
       <${Stat} label="Ausgaben" value=${eur0(totals.expense_cents)} better="down" delta=${delta("expense_cents")} hint=${`${year - 1}: ${eur0(before.expense_cents)}`} />
-      <${Stat} label=${totals.net_cents < 0 ? "Fehlbetrag" : "Überschuss"} value=${eur0(totals.net_cents)} hint=${`${year - 1}: ${eur0(before.net_cents)}`}
+      <${Stat} label=${totals.net_cents < 0 ? "Fehlbetrag" : "Überschuss"} term="ueberschuss" value=${eur0(totals.net_cents)} hint=${`${year - 1}: ${eur0(before.net_cents)}`}
         delta=${{ positive: totals.net_cents > before.net_cents, text: signed(totals.net_cents - before.net_cents, eur0) }} />
-      <${Stat} label="Sparquote" value=${totals.savings_rate == null ? "–" : percent(totals.savings_rate)} hint=${before.savings_rate == null ? "Anteil der Einnahmen, der übrig bleibt" : `${year - 1}: ${percent(before.savings_rate)}`} />
+      <${Stat} label="Sparquote" term="sparquote" value=${totals.savings_rate == null ? "–" : percent(totals.savings_rate)} hint=${before.savings_rate == null ? "Anteil der Einnahmen, der übrig bleibt" : `${year - 1}: ${percent(before.savings_rate)}`} />
     </div>
     <div class="grid">
       <${ChartCard} class="span-8" title=${`${kind === "income" ? "Einnahmen" : "Ausgaben"} je Monat`} loading=${loading}

@@ -1,10 +1,11 @@
 // Wiederverwendbare Bausteine der Oberfläche.
 import { api } from "./api.js";
+import { TERMS, TOPICS } from "./help-texts.js";
 import {
   PERIODS, centsToInput, createContext, html, link, parseEuro, periodRange, query, today, useApi, useContext, useDebounced, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from "./util.js";
 
-/** Was fast jede Seite braucht: {accounts, categories, tags, taxTypes, reload, session} */
+/** Was fast jede Seite braucht: {accounts, categories, tags, taxTypes, reload, session, page, showHelp} */
 export const Store = createContext({});
 export const useStore = () => useContext(Store);
 
@@ -33,6 +34,7 @@ const ICONS = {
   check: "M4 10l4 4 8-9",
   warning: "M10 3l8 14H2zM10 8v4M10 14.5h.01",
   info: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 9v5M10 6.5h.01",
+  help: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM8 8a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.5M10 13.5h.01",
   phone: "M6 2h8v16H6zM9.5 15.5h1",
   power: "M10 3v7M6 5.5a6.5 6.5 0 1 0 8 0",
   logout: "M8 3H4v14h4M12 6l4 4-4 4M16 10H8",
@@ -325,13 +327,45 @@ export function DemoButton({ session, page = "", class: extra = "", children = "
   return html`<${FormError} error=${error} /><button type="button" class=${extra} disabled=${busy} onClick=${open}>${busy ? "Demo wird vorbereitet …" : children}</button>`;
 }
 
-export const PageHead = ({ title, text, children }) => html`<header class="page-head"><div><h1>${title}</h1>${text && html`<p>${text}</p>`}</div>
-  <div class="page-actions">${children}</div></header>`;
+/** Überschrift einer Seite. Das „?“ öffnet das Hilfethema dieser Seite am Rand, `topic` wählt ein anderes. */
+export function PageHead({ title, text, topic, children }) {
+  const { page, showHelp } = useStore();
+  const help = topic || TOPICS.find((t) => t.pages.includes(page))?.id;
+  return html`<header class="page-head"><div><div class="page-title"><h1>${title}</h1>
+      ${help && html`<button class="help-button" aria-label="Hilfe zu dieser Seite" title="Hilfe zu dieser Seite" onClick=${() => showHelp(help)}>?</button>`}</div>${text && html`<p>${text}</p>`}</div>
+    <div class="page-actions">${children}</div></header>`;
+}
+
+/** Kleines „i“ neben einem Begriff aus `TERMS`. Erklärt beim Darüberfahren, Anklicken und mit der Tastatur, Escape schließt. */
+export function Term({ id }) {
+  const [open, setOpen] = useState(false);
+  const pinned = useRef(false); // angeklickt: bleibt offen, auch wenn die Maus weiterzieht
+  const button = useRef(null), box = useRef(null);
+  const [title, text] = TERMS[id];
+  const show = (value, pin = false) => { pinned.current = value && pin; setOpen(value); };
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const at = button.current.getBoundingClientRect(), { offsetWidth: width, offsetHeight: height } = box.current;
+    box.current.style.left = `${Math.max(8, Math.min(at.left + at.width / 2 - width / 2, document.documentElement.clientWidth - width - 8))}px`;
+    box.current.style.top = `${at.bottom + 6 + height > innerHeight && at.top > height + 6 ? at.top - height - 6 : at.bottom + 6}px`;
+    const close = (e) => { if (!button.current?.contains(e.target)) show(false); };
+    // Escape schließt nur die Erklärung, nicht auch den Dialog oder die Hilfe dahinter.
+    const escape = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); show(false); } };
+    addEventListener("pointerdown", close);
+    addEventListener("scroll", close, true);
+    addEventListener("keydown", escape, true);
+    return () => { removeEventListener("pointerdown", close); removeEventListener("scroll", close, true); removeEventListener("keydown", escape, true); };
+  }, [open]);
+  return html`<span class="term" onMouseEnter=${() => !open && show(true)} onMouseLeave=${() => !pinned.current && show(false)}>
+    <button type="button" ref=${button} aria-label=${`Was heißt „${title}“?`} aria-expanded=${open} onClick=${() => (pinned.current ? show(false) : show(true, true))}
+      onFocus=${(e) => e.target.matches(":focus-visible") && show(true)} onBlur=${() => show(false)}>i</button>
+    <span class="term-box" role="status">${open && html`<span ref=${box}><strong>${title}</strong>${text}</span>`}</span></span>`;
+}
 
 /** Kennzahl mit Vergleich. better: "up" | "down" – welche Richtung erfreulich ist. */
-export function Stat({ label, value, delta, better = "up", hint }) {
+export function Stat({ label, term, value, delta, better = "up", hint }) {
   const good = delta && (better === "up") === delta.positive;
-  return html`<div class="stat"><span class="stat-label">${label}</span><span class="stat-value">${value}</span>
+  return html`<div class="stat"><span class="stat-label">${label}${term && html`<${Term} id=${term} />`}</span><span class="stat-value">${value}</span>
     ${delta && html`<span class=${`stat-delta ${good ? "good" : ""}`}>${delta.text}</span>`}
     ${hint && html`<span class="stat-hint">${hint}</span>`}</div>`;
 }

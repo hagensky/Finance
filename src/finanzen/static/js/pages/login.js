@@ -1,12 +1,16 @@
 import { api } from "../api.js";
 import { Check, DemoButton, Field, FormError, Icon, Notice } from "../components.js";
 import { html, useForm, useState, useSubmit } from "../util.js";
+import { EarlyHelp } from "./help.js";
 
 const MISMATCH = "Die beiden Passwörter stimmen nicht überein.";
 
 function Frame({ onSubmit, wide, children }) {
+  const [help, setHelp] = useState(false);
   return html`<div class="login"><form class=${`card ${wide ? "wide" : ""}`} onSubmit=${onSubmit}>
-    <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>${children}</form></div>`;
+    <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>${children}</form>
+    <button type="button" class="quiet small" onClick=${() => setHelp(true)}><${Icon} name="help" />Hilfe</button>
+    ${help && html`<${EarlyHelp} onClose=${() => setHelp(false)} />`}</div>`;
 }
 
 function NewPassword({ field, label = "Passwort", autofocus }) {

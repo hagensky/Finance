@@ -21,13 +21,16 @@ Zum Ausprobieren gibt es eine Demo mit erfundenen Konten, einer simulierten Bank
 
 1. **Passwort festlegen.** Es verschlüsselt deine Daten und hat nichts mit dem Online-Banking zu tun. Danach erscheint ein Wiederherstellungsschlüssel. Bewahre ihn getrennt vom Rechner auf.
 2. **Umsätze hereinholen.** Am schnellsten geht der Datei-Import: bei der DKB die Umsatzliste als CSV herunterladen und auf die Seite „Datei-Import“ ziehen.
-3. **Bank verbinden.** Der direkte Abruf braucht einmalig eine kostenlose Registrierungsnummer, die meist nach 10 bis 15 Werktagen kommt. Am besten gleich beantragen: [Anleitung](docs/bank-anbindung.md).
+3. **Der Checkliste folgen.** Auf der Übersicht steht, was als Nächstes sinnvoll ist.
+
+Alle Anleitungen stehen in der Anwendung unter „Hilfe“, mit Suche und ohne Internet. Das „?“ neben jeder Überschrift öffnet das passende Thema, ein kleines „i“ erklärt einzelne Begriffe.
 
 ## Was die Anwendung kann
 
 | Bereich | Funktionen |
 |---|---|
 | Übersicht | Vermögen, Ausgabentempo im laufenden Monat, nächste Buchungen, Budgets, Sparziele, Einnahmen und Ausgaben nach Monat und Kategorie, Vergleich mit dem Vorzeitraum |
+| Hilfe | Anleitungen zu jeder Seite, „Wo ordne ich … ein?“ für häufige Fälle, Checkliste für den Anfang, Rundgang durch die Demo |
 | Umsätze | Suche und Filter, Kategorie per Klick, auf ähnliche Umsätze anwenden, Aufteilen auf mehrere Kategorien, Schlagwörter, Notizen, Sammelbearbeitung, eigene Umsätze erfassen, CSV-Export |
 | Auswertung | Alle Kategorien über die Monate, bis zu den einzelnen Umsätzen. Jahresvergleich mit den größten Veränderungen, Summen je Schlagwort |
 | Sparpotenzial | Was an den Ausgaben auffällt, aufs Jahr gerechnet: Kategorien mit deutlich mehr Ausgaben als im Vorjahr, teurer gewordene, lange unveränderte und ähnliche Verträge, viele kleine Zahlungen. Nötiges und Verzichtbares trennen, Änderungen vormerken und ihre Wirkung im Forecast ansehen |
@@ -50,7 +53,8 @@ Im Hintergrund:
 - **Jeder Import lässt sich zurücknehmen**, samt gemeldetem Kontostand. Eigene Einträge, die er ergänzt hat, bekommen ihre alten Angaben zurück.
 - **Umbuchungen** zwischen eigenen Konten und Kreditkartenabrechnungen werden verknüpft und zählen nicht als Einnahme oder Ausgabe.
 - **Lücken fallen auf:** Passen gemeldete Kontostände und Umsätze nicht zusammen, erscheint ein Hinweis mit Zeitraum und Betrag.
-- **Kategorien** kommen aus eigenen Regeln, dann aus früheren Zuordnungen, zuletzt aus einer Liste bekannter Händler.
+- **Kategorien** kommen aus eigenen Regeln, dann aus früheren Zuordnungen, zuletzt aus einer Liste bekannter Händler. Die Anwendung lernt nur auf dem eigenen Rechner. Wo sie zweifelt, fragt sie auf der Seite „Zuordnung prüfen“ nach, statt still falsch zuzuordnen.
+- **Fehlende Kategorien** wie Kfz-Steuer oder Nachhilfe entstehen von selbst, sobald es mehrere passende Umsätze gibt, mit Hinweis und „Rückgängig“. Auf Wunsch wird nur gefragt.
 
 **Noch nicht mit echten Daten erprobt:** Der Bankabruf ist nur gegen eine simulierte Bank getestet, das gilt auch für die Depotpositionen. Die Formate von PayPal und Amazon folgen öffentlichen Beschreibungen. Heißen die Spalten in deiner Datei anders, lassen sie sich beim Einlesen zuordnen.
 

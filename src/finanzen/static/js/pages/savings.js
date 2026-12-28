@@ -93,7 +93,7 @@ export function Savings() {
   return html`${head}
     <div class="stats three">
       <${Stat} label=${`Ausgaben in ${data.months} Monaten`} value=${eur0(data.expense_cents)} hint=${`${monthLong(data.from)} bis ${monthLong(data.to)}`} />
-      <${Stat} label="Davon verzichtbar" value=${eur0(data.needs.optional.amount_cents)} hint=${`${percent(share)} deiner Ausgaben`} />
+      <${Stat} label="Davon verzichtbar" term="verzichtbar" value=${eur0(data.needs.optional.amount_cents)} hint=${`${percent(share)} deiner Ausgaben`} />
       <${Stat} label="Vorgemerkt" value=${`${eur0(plans.yearly_cents)} im Jahr`} hint=${plans.open_count ? `${eur0(plans.yearly_cents / 12)} im Monat, ${count(plans.open_count, "Punkt", "Punkte")}` : "Noch nichts vorgemerkt"} />
     </div>
     <section class="card" aria-busy=${loading}><header class="card-head"><div><h2>Das fällt auf</h2><p>Die größten Mehrkosten zuerst. „Passt so“ blendet einen Punkt aus, bis sich daran etwas ändert.${data.compared_months > 0 && data.compared_months < 12 ? " Wo die Umsätze nicht zwei Jahre zurückreichen, zählen die letzten Monate gegen ebenso viele davor." : ""}${data.projected ? " Beträge aus weniger als zwölf Monaten sind aufs Jahr hochgerechnet." : ""}${data.too_new.length ? ` Für „Mehr als sonst“ noch zu neu: ${data.too_new.join(", ")}.` : ""}</p></div>

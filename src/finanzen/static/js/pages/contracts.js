@@ -44,7 +44,7 @@ export function Contracts({ params }) {
       <${Stat} label="Regelmäßige Einnahmen" value=${eur0(income)} hint="pro Monat" />
       <${Stat} label="Feste Ausgaben" value=${eur0(-fixed)} hint=${`pro Monat, ${eur0(-fixed * 12)} im Jahr`} />
       <${Stat} label="Regelmäßiges Sparen" value=${eur0(-saving)} hint="pro Monat" />
-      <${Stat} label="Frei verfügbar" value=${eur0(income + fixed + saving)} hint="pro Monat, vor variablen Ausgaben" />
+      <${Stat} label="Frei verfügbar" term="frei" value=${eur0(income + fixed + saving)} hint="pro Monat, vor variablen Ausgaben" />
     </div>
     ${by("suggested").length > 0 && html`<section class="card"><header class="card-head"><div><h2>Neu erkannt</h2><p>Diese Zahlungen zählen schon im Forecast. Bestätige sie oder nimm sie heraus.</p></div>
         <button class="small" onClick=${() => act(Promise.all(by("suggested").map((c) => api(`/recurring/${c.id}`, { method: "PATCH", body: { status: "active" } }))), "Alle bestätigt.")}>Alle bestätigen</button></header>

@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { Icon, Notice, Overlays, Spinner, Store, confirmAction, toast } from "./components.js";
-import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary, useState } from "./util.js";
+import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary, useRef, useState } from "./util.js";
 import { Login, RenewRecoveryKey, ShowRecoveryKey } from "./pages/login.js";
 import { Dashboard } from "./pages/dashboard.js";
 import { Transactions } from "./pages/transactions.js";
@@ -18,6 +18,7 @@ import { Goals } from "./pages/goals.js";
 import { Depot } from "./pages/depot.js";
 import { Loan } from "./pages/loan.js";
 import { Settings } from "./pages/settings.js";
+import { Help, HelpPanel } from "./pages/help.js";
 
 // [Adresse, Titel, Symbol, Komponente]
 const PAGES = [
@@ -36,6 +37,7 @@ const ADMIN = [
   ["import", "Datei-Import", "upload", Imports],
   ["kategorien", "Kategorien & Regeln", "tag", Categories],
   ["einstellungen", "Einstellungen", "settings", Settings],
+  ["hilfe", "Hilfe", "help", Help],
 ];
 
 // Seiten ohne eigenen Menüpunkt. [Adresse, Titel, im Menü markierte Seite, Komponente]
@@ -66,6 +68,10 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
   const [route, setRoute] = useState(readRoute);
   const [shared, setShared] = useState(null);
   const [renewing, setRenewing] = useState(false);
+  const [help, setHelp] = useState(null); // Thema, das gerade am Rand steht
+  const opener = useRef(null);
+  const showHelp = useCallback((id) => { opener.current ??= document.activeElement; setHelp(id); }, []);
+  const closeHelp = useCallback(() => { setHelp(null); opener.current?.focus(); opener.current = null; }, []);
   const reload = useCallback(async () => {
     const [accounts, categories, tags, taxTypes] = await Promise.all(["/accounts", "/categories", "/tags", "/tax/types"].map((path) => api(path)));
     setShared({ accounts, categories, tags, taxTypes });
@@ -83,8 +89,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
     scrollTo(0, 0);
   }, [current[0]]);
 
-  return html`<${Store.Provider} value=${{ accounts: [], categories: [], tags: [], taxTypes: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey }}>
-    ${renewing ? html`<div class="login"><div class="card"><${Spinner} text="Demo wird neu angelegt …" /></div></div>` : html`<div class="shell">
+  return html`<${Store.Provider} value=${{ accounts: [], categories: [], tags: [], taxTypes: [], ...shared, reload, session, showRecoveryKey: onRecoveryKey, page: current[0], showHelp }}>
+    ${renewing ? html`<div class="login"><div class="card"><${Spinner} text="Demo wird neu angelegt …" /></div></div>` : html`<div class=${`shell ${help ? "with-help" : ""}`}>
       <nav class="sidebar" aria-label="Hauptmenü">
         <div class="brand"><img src="favicon.svg" alt="" />Finanzen</div>
         ${PAGES.map((p) => html`<${NavLink} key=${p[0]} page=${p} current=${marked} />`)}
@@ -99,6 +105,7 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
           ${session.embedded && html`<span class="row"><button class="link" onClick=${() => startOver(setRenewing)}>Von vorn beginnen</button><a class="button small" href="../">Demo verlassen</a></span>`}</div>`}
         <main>${shared ? html`<${Page} key=${`${current[0]}${marked === "konten" ? route.params.id || "" : ""}`} component=${current[3]} params=${route.params} />` : html`<${Spinner} />`}</main>
       </div>
+      ${help && html`<${HelpPanel} id=${help} onTopic=${setHelp} onClose=${closeHelp} />`}
     </div>`}
     <${Overlays} />
   <//>`;

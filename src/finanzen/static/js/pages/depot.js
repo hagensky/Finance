@@ -25,7 +25,7 @@ export function Depot({ params }) {
       <button class="primary" onClick=${() => setEditing(true)}><${Icon} name="plus" />Bestand erfassen</button><//>
     <div class="stats">
       <${Stat} label="Depotwert" value=${eur0(data.balance_cents)} hint=${data.date ? `Bestand vom ${dateDe(data.date)}` : "ohne einzelne Positionen"} />
-      ${known && html`<${Stat} label="Kaufwert" value=${eur0(cost)} /><${Stat} label=${data.sum_cents < cost ? "Verlust" : "Gewinn"} value=${signed(data.sum_cents - cost, eur0)} hint=${cost > 0 && `${change(data.sum_cents, cost)}, ohne Ausschüttungen und Gebühren`} />`}
+      ${known && html`<${Stat} label="Kaufwert" term="kaufwert" value=${eur0(cost)} /><${Stat} label=${data.sum_cents < cost ? "Verlust" : "Gewinn"} value=${signed(data.sum_cents - cost, eur0)} hint=${cost > 0 && `${change(data.sum_cents, cost)}, ohne Ausschüttungen und Gebühren`} />`}
       <${Stat} label="Positionen" value=${positions.length} />
     </div>
     ${!positions.length ? html`<section class="card"><p class="empty">Noch keine einzelnen Positionen. Meldet deine Bank sie beim Abruf, erscheinen sie hier von selbst. Sonst trägst du sie mit „Bestand erfassen“ ein.</p></section>`

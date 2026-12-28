@@ -1,5 +1,6 @@
 // Eigene SVG-Diagramme. Farben kommen als CSS-Variablen aus app.css, Texte tragen nie die Datenfarbe.
 import { dateDe, eur, eur0, html, monthLong, monthTick, signed, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./util.js";
+import { Term } from "./components.js";
 
 export const INCOME = "var(--series-1)";
 export const EXPENSE = "var(--series-2)";
@@ -63,11 +64,11 @@ export const Legend = ({ items }) => html`<div class="legend">
 </div>`;
 
 /** Rahmen um ein Diagramm: Titel, Legende und Umschalter zur Tabellenansicht. */
-export function ChartCard({ title, subtitle, legend, table, actions, loading, children, class: extra = "" }) {
+export function ChartCard({ title, term, subtitle, legend, table, actions, loading, children, class: extra = "" }) {
   const [asTable, setAsTable] = useState(false);
   return html`<section class=${`card ${extra}`} aria-busy=${loading ? "true" : null}>
     <header class="card-head">
-      <div><h2>${title}</h2>${subtitle && html`<p>${subtitle}</p>`}</div>
+      <div><h2>${title}${term && html`<${Term} id=${term} />`}</h2>${subtitle && html`<p>${subtitle}</p>`}</div>
       <div class="card-actions">
         ${actions}
         ${table && html`<button class="quiet small" aria-pressed=${asTable} onClick=${() => setAsTable(!asTable)}>

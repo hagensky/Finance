@@ -24,7 +24,8 @@ Nach der Installation öffnet sich Finanzen in deinem Browser. Es läuft trotzde
 
 1. **Passwort festlegen.** Es verschlüsselt deine Daten, und du brauchst es bei jedem Start. Nimm ein eigenes, nicht das deines Online-Bankings.
 2. **Wiederherstellungsschlüssel aufbewahren.** Drucke ihn aus oder lege ihn in einen Passwortmanager. Vergisst du dein Passwort, kommst du nur damit wieder an deine Daten.
-3. **Umsätze hereinholen.** Am schnellsten geht es mit „Datei importieren“: Lade bei deiner Bank die Umsatzliste herunter (bei der DKB als CSV) und wähle sie aus. Der direkte Abruf bei der Bank braucht etwas Vorlauf, siehe [Bankanbindung](bank-anbindung.md).
+3. **Umsätze hereinholen.** Am schnellsten geht es mit „Datei importieren“: Lade bei deiner Bank die Umsatzliste herunter (bei der DKB als CSV) und wähle sie aus. Der direkte Abruf bei der Bank braucht etwas Vorlauf.
+4. **Weiter geht es in der Anwendung.** Die Checkliste auf der Übersicht zeigt die nächsten Schritte, unter „Hilfe“ stehen Anleitungen zu allem.
 
 Ziehst du von einem anderen Rechner um, wähle statt eines Passworts **Ich habe schon eine Sicherung**.
 

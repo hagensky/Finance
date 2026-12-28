@@ -1,6 +1,6 @@
 import { BarList, ChartCard, ColumnChart, EXPENSE, INCOME, LineChart, Meter } from "../charts.js";
 import { api } from "../api.js";
-import { AccountFilter, DemoButton, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, resolvePeriod, toast, useStore } from "../components.js";
+import { AccountFilter, DemoButton, Icon, Notice, PageHead, PeriodFilter, Spinner, Stat, Term, resolvePeriod, toast, useStore } from "../components.js";
 import {
   accountLink, count, dateDe, dateShort, eur, eur0, go, html, link, monthEnd, monthLong, monthName, percent, query, replaceRoute, signed,
   today, useApi, weekday,
@@ -30,7 +30,7 @@ export function Dashboard({ params }) {
     <${PeriodSection} params=${params} />`;
 }
 
-const Welcome = ({ session }) => html`<${PageHead} title="Willkommen" text="Noch sind keine Konten angelegt. Es gibt drei Wege, die sich beliebig kombinieren lassen." />
+const Welcome = ({ session }) => html`<${PageHead} title="Willkommen" topic="erste-schritte" text="Noch sind keine Konten angelegt. Es gibt drei Wege, die sich beliebig kombinieren lassen." />
   <div class="grid">
     ${[
       ["bank", "bank", "DKB verbinden", "Konten und Umsätze per FinTS direkt abrufen. Dafür ist einmalig eine kostenlose Registrierungsnummer nötig."],
@@ -99,7 +99,7 @@ function PaceCard() {
 function UpcomingCard({ items }) {
   const total = items.filter((i) => !i.transfer).reduce((sum, i) => sum + i.amount_cents, 0);
   return html`<section class="card span-4">
-    <header class="card-head"><div><h2>Nächste 14 Tage</h2>${items.length > 0 && html`<p>${signed(total, eur0)} ohne Umbuchungen</p>`}</div><a href=${link("forecast")}>Forecast</a></header>
+    <header class="card-head"><div><h2>Nächste 14 Tage</h2>${items.length > 0 && html`<p>${signed(total, eur0)} ohne Umbuchungen<${Term} id="umbuchung" /></p>`}</div><a href=${link("forecast")}>Forecast</a></header>
     ${items.length ? html`<ul class="simple-list">${items.slice(0, 9).map((i, n) => html`<li key=${n}><time>${weekday(i.date)}</time>
       <span class="grow" title=${i.name}>${contractName(i)}</span><span class=${`num ${i.amount_cents > 0 ? "positive" : ""}`}>${signed(i.amount_cents)}</span></li>`)}</ul>
       ${items.length > 9 && html`<p class="hint">und ${items.length - 9} weitere</p>`}`
@@ -176,9 +176,9 @@ function PeriodCharts({ data, worth, loading, toList, accountName }) {
     <div class=${`stats ${loading ? "busy" : ""}`} title=${previous ? `Vorzeitraum: ${compare}` : null}>
       <${Stat} label="Einnahmen" value=${eur0(totals.income_cents)} delta=${delta("income_cents")} hint=${average("income_cents")} />
       <${Stat} label="Ausgaben" value=${eur0(totals.expense_cents)} better="down" delta=${delta("expense_cents")} hint=${average("expense_cents")} />
-      <${Stat} label=${totals.net_cents < 0 ? "Fehlbetrag" : "Überschuss"} value=${eur0(totals.net_cents)} hint=${average("net_cents")}
+      <${Stat} label=${totals.net_cents < 0 ? "Fehlbetrag" : "Überschuss"} term="ueberschuss" value=${eur0(totals.net_cents)} hint=${average("net_cents")}
         delta=${previous && { positive: totals.net_cents > previous.net_cents, text: `Vorzeitraum ${eur0(previous.net_cents)}` }} />
-      <${Stat} label="Sparquote" value=${totals.savings_rate == null ? "–" : percent(totals.savings_rate)} hint="Anteil der Einnahmen, der übrig bleibt"
+      <${Stat} label="Sparquote" term="sparquote" value=${totals.savings_rate == null ? "–" : percent(totals.savings_rate)} hint="Anteil der Einnahmen, der übrig bleibt"
         delta=${previous?.savings_rate != null && totals.savings_rate != null && { positive: totals.savings_rate > previous.savings_rate, text: `Vorzeitraum ${percent(previous.savings_rate)}` }} />
     </div>
     <${Whereabouts} net=${totals.net_cents} kept=${data.kept_cents} pending=${data.pending_income_cents} />

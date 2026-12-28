@@ -77,14 +77,14 @@ export function Forecast({ params }) {
     ${below ? html`<${Notice} kind="warning">Voraussichtlich ab dem <strong>${dateDe(below.date)}</strong> liegt der Kontostand unter ${eur0(limit)}. Tiefster Stand: ${eur0(data.lowest.balance_cents)} am ${dateDe(data.lowest.date)}.<//>`
       : atRisk && html`<${Notice}>Bei ungünstigem Verlauf könnte der Kontostand ab dem ${dateDe(atRisk.date)} unter ${eur0(limit)} fallen.<//>`}
     <div class=${`stats ${loading ? "busy" : ""}`}>
-      <${Stat} label=${wealth ? "Vermögen heute" : accounts ? "Heute auf den gewählten Konten" : "Heute auf den Alltagskonten"} value=${eur0(data.start_balance_cents)} hint=${running && `${from.label} voraussichtlich ${eur0(from.cents)}`} />
+      <${Stat} label=${wealth ? "Vermögen heute" : accounts ? "Heute auf den gewählten Konten" : "Heute auf den Alltagskonten"} term=${wealth || accounts ? null : "alltagskonten"} value=${eur0(data.start_balance_cents)} hint=${running && `${from.label} voraussichtlich ${eur0(from.cents)}`} />
       <${Stat} label=${`Am ${dateDe(end)}`} value=${eur0(data.end_balance_cents)}
         hint=${changed && base ? `${signed(data.end_balance_cents - base.end_balance_cents, eur0)} durch deine Annahmen` : `${signed(change, eur0)} gegenüber ${from.label}`} />
       <${Stat} label="Tiefster Stand" value=${eur0(data.lowest.balance_cents)} hint=${data.lowest.date === today() ? "heute" : `am ${dateDe(data.lowest.date)}`} />
       <${Stat} label="Durchschnitt pro Monat" value=${signed(average, eur0)} hint=${wealth ? "volle Monate" : "volle Monate, nach Sparen"} />
     </div>
     <p class="lead" role="status">${story(data, net, change, `${running ? `Von ${from.label} bis` : "Bis"} Ende ${monthLong(end)}`, Boolean(accounts))}</p>
-    <${ChartCard} title=${wealth ? "Gesamtvermögen" : accounts ? "Geld auf den gewählten Konten" : "Geld auf deinen Alltagskonten"} loading=${loading}
+    <${ChartCard} title=${wealth ? "Gesamtvermögen" : accounts ? "Geld auf den gewählten Konten" : "Geld auf deinen Alltagskonten"} term="bandbreite" loading=${loading}
         subtitle=${`Die helle Fläche enthält den Verlauf in etwa 8 von 10 Fällen.${wealth && hasDepot ? " Schwankende Kurse sind darin nicht berücksichtigt." : ""}`}
         legend=${[{ label: "Bisher", color: "var(--series-1)", shape: "line" }, { label: "Forecast", color: "var(--series-1)", shape: "dashed" }, ...(series[2] ? [{ label: "Ohne Annahmen", color: "var(--muted-series)", shape: "line" }] : []), { label: "Bandbreite", color: "var(--series-1)", shape: "band" }]}
         table=${{ head: ["Datum", "Erwartet", "Ungünstig", "Günstig"], rows: data.points.filter((p, i, all) => i === 0 || all[i + 1]?.date.slice(0, 7) !== p.date.slice(0, 7)).map((p) => [dateDe(p.date), eur0(p.balance_cents), eur0(p.low_cents), eur0(p.high_cents)]) }}>

@@ -206,6 +206,11 @@ class Check:
         page.goto(url)
         expect(page.get_by_role("heading", name="Willkommen")).to_be_visible()
         self.picture("willkommen", page)
+        page.get_by_role("button", name="Hilfe").click()
+        for topic in ("Passwort vergessen", "Sichern, wiederherstellen, umziehen"):
+            expect(page.get_by_role("dialog").get_by_role("heading", name=topic)).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("dialog")).to_have_count(0)
         for box in page.locator("input[type=password]").all():
             box.fill(PASSWORD)
         page.get_by_role("button", name="Passwort festlegen").click()

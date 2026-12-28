@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { Check, DemoButton, Field, FormError, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, toast, useStore } from "../components.js";
+import { Check, DemoButton, Field, FormError, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, Term, toast, useStore } from "../components.js";
 import { fileSize, html, useApi, useForm, useState, useSubmit } from "../util.js";
 import { RestoreFields, backupLabel, useRestore } from "./login.js";
 
@@ -30,7 +30,7 @@ function LowBalance({ value }) {
     await api("/settings", { method: "PUT", body: { low_balance_cents: amount ?? 0 } });
     toast("Warnschwelle gespeichert.");
   });
-  return html`<form class="card stack" onSubmit=${submit}><h2>Warnschwelle im Forecast</h2>
+  return html`<form class="card stack" onSubmit=${submit}><h2>Warnschwelle im Forecast<${Term} id="warnschwelle" /></h2>
     <${Field} label="Warnen, wenn das Geld auf den Alltagskonten unter diesen Betrag fällt"><${MoneyInput} value=${amount} onChange=${setAmount} /><//><${FormError} error=${error} /><div><button class="primary" disabled=${busy}>Speichern</button></div></form>`;
 }
 

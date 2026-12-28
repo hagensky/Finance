@@ -29,7 +29,7 @@ export function Loan({ params }) {
         <${Stat} label="Restschuld heute" value=${eur0(data.debt_cents)} hint=${data.estimated && data.reported ? `nach Plan, bestätigt am ${dateDe(data.reported.date)}` : null} />
         <${Stat} label="Rate im Monat" value=${eur(terms.payment_cents)} hint=${`${rateDe(terms.rate_millis)} Sollzins`} />
         <${Stat} label="Abbezahlt" value=${plan.paid_off_on ? monthLong(plan.paid_off_on) : data.debt_cents ? "nicht absehbar" : "ja"} hint=${plan.rows.length > 0 && `noch ${count(plan.rows.length, "Rate", "Raten")}, ${eur0(plan.interest_cents)} Zinsen`} />
-        ${terms.fixed_until ? html`<${Stat} label="Rest am Ende der Zinsbindung" value=${eur0(plan.balance_at_fixed_end_cents)} hint=${`am ${dateDe(terms.fixed_until)}`} />` : html`<${Stat} label="Zinsbindung" value="–" hint="nicht eingetragen" />`}
+        ${terms.fixed_until ? html`<${Stat} label="Rest am Ende der Zinsbindung" term="zinsbindung" value=${eur0(plan.balance_at_fixed_end_cents)} hint=${`am ${dateDe(terms.fixed_until)}`} />` : html`<${Stat} label="Zinsbindung" term="zinsbindung" value="–" hint="nicht eingetragen" />`}
       </div>
       ${data.debt_cents > 0 && html`<${WhatIf} terms=${terms} plan=${plan} scenario=${scenario} ideas=${ideas} setIdeas=${setIdeas} />
         <${DebtChart} debt=${data.debt_cents} plan=${plan} scenario=${scenario} terms=${terms} loading=${loading} />
