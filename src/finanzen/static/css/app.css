@@ -328,7 +328,7 @@ button.waterfall-row:hover, .waterfall-row.active { background: var(--hover); }
 .share > div { padding: 7px 10px; line-height: 1.35; white-space: nowrap; } .share span, .share strong { display: block; overflow: hidden; text-overflow: ellipsis; }
 .share-legend { display: none; }
 .share.fixed { background: var(--grid); } .share.rates { background: color-mix(in srgb, var(--muted-series) 62%, var(--surface)); } .share.wishes { background: var(--series-2); color: #191919; } .share.future { background: var(--accent); color: #fff; }
-@container (max-width: 66px) { .share > div { padding: 15px 5px; } .share span { display: none; } }
+@container (max-width: 62px) { .share > div { padding: 15px 5px; } .share span { display: none; } }
 @container (max-width: 52px) { .share > div { display: none; } }
 .decisions li { display: grid; grid-template-columns: 30px minmax(0, 1fr) 170px; gap: 16px; padding: 16px 0; border-top: 1px solid var(--border); }
 .decisions h3 { font-size: 15px; margin: 3px 0 5px; } .decisions .hint { margin-top: 5px; } .decisions .row { margin-top: 11px; gap: 6px; }
@@ -339,7 +339,8 @@ button.waterfall-row:hover, .waterfall-row.active { background: var(--hover); }
 .two.outlook, .two.pot { display: grid; grid-template-columns: minmax(350px, 1fr) minmax(0, 1.5fr); gap: 28px; align-items: start; } .two.pot { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 16px; }
 .outlook-later { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .skipped .grow, .skipped .num { color: var(--text-secondary); text-decoration: line-through; }
-@container plan (max-width: 800px) { .two.outlook { grid-template-columns: minmax(0, 1fr); } .share-legend { display: flex; } }
+@container plan (max-width: 940px) { .share-legend { display: flex; } }
+@container plan (max-width: 800px) { .two.outlook { grid-template-columns: minmax(0, 1fr); } }
 @container plan (max-width: 600px) { .two.pot { grid-template-columns: minmax(0, 1fr); } }
 .week-line { display: flex; gap: 8px 22px; align-items: center; flex-wrap: wrap; }
 .levers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
