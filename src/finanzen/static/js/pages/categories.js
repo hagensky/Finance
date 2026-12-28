@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { AccountSelect, CategorySelect, Field, FormError, Icon, Modal, MoneyInput, Notice, PageHead, Segmented, Spinner, TagInput, TaxSelect, categoryGroups, toast, useStore } from "../components.js";
+import { AccountSelect, CategorySelect, Field, FormError, Icon, Modal, MoneyInput, Notice, PageHead, Segmented, SimilarCategory, Spinner, TagInput, TaxSelect, categoryGroups, toast, useStore } from "../components.js";
 import { count, dateDe, eur, html, link, signed, useApi, useDebounced, useEffect, useForm, useState, useSubmit } from "../util.js";
 
 const FIELDS = { any: "Empfänger oder Zweck", counterparty: "Empfänger", purpose: "Verwendungszweck", iban: "IBAN", creditor_id: "Gläubiger-ID" };
@@ -61,6 +61,7 @@ function CategoryForm({ category, onClose, onSaved }) {
   return html`<${Modal} title=${exists ? "Kategorie bearbeiten" : "Kategorie anlegen"} onClose=${onClose} onSubmit=${submit} footer=${html`
       ${exists && html`<button type="button" class="quiet left" onClick=${() => setRemoving(true)}>Löschen</button>`}<button type="button" onClick=${onClose}>Abbrechen</button><button class="primary" disabled=${busy}>Speichern</button>`}>
     <${Field} label="Name"><input required maxlength="60" autofocus ...${field("name")} /><//>
+    ${values.name !== category.name && html`<${SimilarCategory} name=${values.name} kind=${category.kind} except=${category.id} />`}
     ${!hasChildren && parents.length > 0 && html`<${Field} label="Gehört zu"><select ...${field("parent_id")} onChange=${field("parent_id").onInput}><option value="">Eigene Hauptkategorie</option>${parents.map((p) => html`<option value=${p.id} key=${p.id}>${p.name}</option>`)}</select><//>`}
     <${FormError} error=${error} /><//>`;
 }

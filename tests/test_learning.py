@@ -13,7 +13,7 @@ from conftest import category_id, make_account, statement, tx
 from finanzen import db
 from finanzen.seed import INCOME_ONLY, KEYWORDS, PURPOSE_FIRST
 from finanzen.services import enrich, ingest, reports, review
-from finanzen.services.categorize import Categorizer, _keyword_pattern, recategorize
+from finanzen.services.categorize import Categorizer, keyword_pattern, recategorize
 from finanzen.textnorm import counterparty_key, normalize
 
 
@@ -45,7 +45,7 @@ def confirm(conn, tx_id: int, slug: str, mode: str = "learn") -> None:
 class _Before:
     """So ordnete Version 0.6.0 zu: Mehrheit beim genau gleichen Empfänger, sonst das erste passende Stichwort."""
 
-    PATTERNS = [(slug, _keyword_pattern(words)) for slug, words in KEYWORDS]
+    PATTERNS = [(slug, keyword_pattern(words)) for slug, words in KEYWORDS]
 
     def __init__(self) -> None:
         self.votes: dict[tuple, Counter] = defaultdict(Counter)

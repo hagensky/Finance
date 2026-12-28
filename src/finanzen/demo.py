@@ -90,7 +90,7 @@ def _giro(today: date, rng: random.Random) -> list[RawTransaction]:
             add(_due(month, 11), -100.00, "Tierheim Musterstadt e. V.", "Spende", "Überweisung")
             add(_due(month, 19), -357.00, "Sanitär Beispiel GmbH", "Rechnung 2207 Reparatur Therme", "Überweisung")
         if month.month == 5:
-            add(_due(month, 7), -486.00, "Malerbetrieb Muster", "Rechnung 318 vermietete Wohnung Streichen", "Überweisung")
+            add(_due(month, 7), -486.00, "Raumgestaltung Muster", "Rechnung 318 vermietete Wohnung Streichen", "Überweisung")
         if month.month == 9:
             add(_due(month, 8), -149.00, "Akademie Beispiel", "Online-Kurs Projektleitung", "Überweisung")
         if month.month == 2:
@@ -253,13 +253,13 @@ def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
         marks.set_tax(conn, tx_id, "work", None)
     # Was der Benutzer schon beantwortet hat. Der Rest steht auf „Zuordnung prüfen“.
     for name, slug in (("Musterbank Autofinanz", "loan"), ("Beispiel Broker", "saving"), ("Tierheim Musterstadt e. V.", "donations"),
-                       ("Akademie Beispiel", "education"), ("Malerbetrieb Muster", "rental_repairs"),
+                       ("Akademie Beispiel", "education"), ("Raumgestaltung Muster", "rental_repairs"),
                        ("Fachverlag Kompass", "business_education"), ("Lesewelt Buchhandel", "education"),
                        ("Lieferdienst Pronto", "restaurants"), ("Spielekiste Online", "hobby")):
         category = conn.execute("SELECT id FROM categories WHERE slug = ?", (slug,)).fetchone()[0]
         review.assign(conn, ids(name), category)
     reconsider(conn)
-    for name, tax_type in (("Malerbetrieb Muster", "rental"), ("Fachverlag Kompass", "business")):
+    for name, tax_type in (("Raumgestaltung Muster", "rental"), ("Fachverlag Kompass", "business")):
         for tx_id in ids(name):
             marks.set_tax(conn, tx_id, tax_type, None)
     for tx_id in ids("Akademie Beispiel", "Sanitär Beispiel GmbH"):

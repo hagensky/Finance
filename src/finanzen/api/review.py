@@ -1,20 +1,32 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
-from ..services import review
+from ..services import categories, review
 from .deps import Db, require
 
 router = APIRouter(prefix="/api", tags=["Zuordnung prüfen"])
+Mode = Literal["always", "learn", "once", "ask"]
 
 
 class AnswerIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=5000)
     category_id: int
-    mode: Literal["always", "learn", "once", "ask"] = "always"
+    mode: Mode = "always"
+
+
+class NewCategoryIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=5000)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    parent_id: int | None = None
+    mode: Mode = "always"
+
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
 
 
 class OlderIn(BaseModel):
@@ -32,7 +44,7 @@ class ChoiceIn(PayeeIn):
 
 @router.get("/review")
 def list_questions(conn: Db) -> dict:
-    return review.questions(conn)
+    return {**review.questions(conn, propose=categories.proposer(conn)), "created": categories.notices(conn)}
 
 
 @router.post("/review/answer")
@@ -43,9 +55,41 @@ def answer(body: AnswerIn, conn: Db) -> dict:
     return {"also_cleared": review.answer(conn, body.ids, body.category_id, body.mode)}
 
 
+@router.post("/review/new-category", status_code=201)
+def answer_with_new_category(body: NewCategoryIn, conn: Db) -> dict:
+    if body.parent_id is not None and require(conn, "categories", body.parent_id, "Hauptkategorie")["parent_id"] is not None:
+        raise HTTPException(422, "Unterkategorien können nur unter einer Hauptkategorie liegen.")
+    for transaction_id in body.ids:
+        require(conn, "transactions", transaction_id, "Umsatz")
+    try:
+        category_id, cleared = categories.create_for(conn, body.ids, body.name, body.parent_id, body.mode)
+    except categories.Duplicate as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"id": category_id, "also_cleared": cleared}
+
+
+@router.post("/review/reject-category")
+def reject_category(body: NameIn, conn: Db) -> dict:
+    categories.reject(conn, body.name)
+    return {"ok": True}
+
+
+@router.post("/review/created/{notice_id}/seen")
+def created_seen(notice_id: int, conn: Db) -> dict:
+    conn.execute("UPDATE assignment_log SET seen = 1 WHERE id = ? AND kind = 'category'", (notice_id,))
+    return {"ok": True}
+
+
+@router.post("/review/created/{notice_id}/undo")
+def created_undo(notice_id: int, conn: Db) -> dict:
+    if not categories.undo_created(conn, notice_id):
+        raise HTTPException(404, "Diese Kategorie gibt es nicht mehr.")
+    return {"ok": True}
+
+
 @router.post("/review/undo")
 def undo(conn: Db) -> dict:
-    if not review.undo_answer(conn):
+    if not categories.undo_answer(conn):
         raise HTTPException(409, "Es gibt keine Antwort, die sich zurücknehmen lässt.")
     return {"ok": True}
 

@@ -8,6 +8,7 @@ import {
 
 import { contractName } from "./contracts.js";
 import { GoalLine } from "./goals.js";
+import { NewCategoryNotice } from "./review.js";
 import { SavingsCard } from "./savings.js";
 
 export function Dashboard({ params }) {
@@ -51,7 +52,7 @@ function Notices({ board, reload }) {
     ...(board.uncategorized_count ? [["info", `${count(board.uncategorized_count, "Umsatz hat", "Umsätze haben")} noch keine Kategorie.`, link("umsaetze", { category: "none", period: "all" }), "Zuordnen"]] : []),
     ...(board.suggested_count ? [["info", `${count(board.suggested_count, "regelmäßige Zahlung", "regelmäßige Zahlungen")} neu erkannt.`, link("vertraege"), "Prüfen"]] : []),
   ];
-  return items.length > 0 && html`<div class="stack" style="gap:8px">${items.map(([kind, text, href, action, onHide], i) => html`
+  return (items.length > 0 || board.new_categories.length > 0) && html`<div class="stack" style="gap:8px">${board.new_categories.map((c) => html`<${NewCategoryNotice} key=${`neu${c.id}`} entry=${c} onDone=${reload} />`)}${items.map(([kind, text, href, action, onHide], i) => html`
     <${Notice} key=${i} kind=${kind} action=${html`<a href=${href}>${action}</a>${onHide && html`<button class="quiet icon-only small" aria-label="Hinweis ausblenden" title="Ausblenden" onClick=${onHide}><${Icon} name="close" /></button>`}`}>${text}<//>`)}</div>`;
 }
 

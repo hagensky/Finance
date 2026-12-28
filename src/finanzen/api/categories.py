@@ -8,8 +8,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import db
+from ..services import categories as tree
 from ..services import enrich, marks, recurring, rules, savings
-from ..services.categorize import CLEARED
 from .deps import Db, TaxType, require, update_row
 
 router = APIRouter(prefix="/api", tags=["Kategorien und Regeln"])
@@ -48,6 +48,12 @@ def list_categories(conn: Db) -> list[dict]:
              FROM categories c LEFT JOIN categories p ON p.id = c.parent_id ORDER BY c.sort_order, c.id"""))
 
 
+@router.get("/categories/like")
+def similar_category(conn: Db, name: str, kind: Literal["income", "expense", "transfer"] = "expense") -> dict:
+    """Gibt es schon eine Kategorie, die mit diesem Namen gemeint sein könnte?"""
+    return {"category": tree.like(conn, name, kind)}
+
+
 def _check_parent(conn, parent_id: int | None, kind: str, own_id: int | None = None) -> None:
     if parent_id is None:
         return
@@ -63,11 +69,7 @@ def _check_parent(conn, parent_id: int | None, kind: str, own_id: int | None = N
 @router.post("/categories", status_code=201)
 def create_category(body: CategoryIn, conn: Db) -> dict:
     _check_parent(conn, body.parent_id, body.kind)
-    order = conn.execute(
-        "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM categories WHERE id = ? OR parent_id = ? OR (? IS NULL AND kind = ?)",
-        (body.parent_id, body.parent_id, body.parent_id, body.kind)).fetchone()[0]
-    category_id = conn.execute("INSERT INTO categories(name, parent_id, kind, sort_order) VALUES (?, ?, ?, ?)",
-                               (body.name, body.parent_id, body.kind, order)).lastrowid
+    category_id = tree.create(conn, body.name, body.parent_id, body.kind)
     return {"id": category_id}
 
 
@@ -77,6 +79,8 @@ def update_category(category_id: int, body: CategoryPatch, conn: Db) -> dict:
     values = body.model_dump(exclude_unset=True)
     if "parent_id" in values:
         _check_parent(conn, values["parent_id"], current["kind"], category_id)
+    if values.get("name", current["name"]) != current["name"]:
+        tree.reject(conn, current["name"])  # Den alten Namen legt die Anwendung nicht von selbst wieder an.
     update_row(conn, "categories", category_id, values)
     return {"ok": True}
 
@@ -99,9 +103,7 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
         conn.execute("UPDATE transactions SET auto_category_id = ? WHERE auto_category_id = ?", (move_to, category_id))
         # Gibt es für die Zielkategorie im selben Monat schon einen saisonalen Posten, gilt der.
         conn.execute("UPDATE OR IGNORE seasonal_items SET category_id = ? WHERE category_id = ?", (move_to, category_id))
-    conn.execute(f"UPDATE transactions SET category_source = NULL, {CLEARED} WHERE category_id = ? OR category_id IN "
-                 "(SELECT id FROM categories WHERE parent_id = ?)", (category_id, category_id))
-    conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    tree.remove(conn, category_id)
     rules.remove_empty(conn)
     return {"ok": True}
 

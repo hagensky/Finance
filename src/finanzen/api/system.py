@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, StringConstraints
 
 from .. import db
-from ..services import backup
+from ..services import backup, categories
 from .deps import Cfg, Db, OpenVault
 
 router = APIRouter(prefix="/api", tags=["Einstellungen"])
@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api", tags=["Einstellungen"])
 class SettingsIn(BaseModel):
     fints_product_id: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
     low_balance_cents: int | None = None
+    new_categories_ask_first: bool | None = None
 
 
 @router.get("/settings")
@@ -23,6 +24,7 @@ def read_settings(conn: Db, config: Cfg) -> dict:
     return {
         "fints_product_id": db.get_setting(conn, "fints_product_id"),
         "low_balance_cents": int(db.get_setting(conn, "low_balance_cents", "0")),
+        "new_categories_ask_first": db.get_setting(conn, categories.ASK_FIRST) == "1",
         "data_dir": str(config.data_dir),
     }
 
@@ -30,7 +32,7 @@ def read_settings(conn: Db, config: Cfg) -> dict:
 @router.put("/settings")
 def write_settings(body: SettingsIn, conn: Db) -> dict:
     for key, value in body.model_dump(exclude_unset=True, exclude_none=True).items():
-        db.set_setting(conn, key, str(value))
+        db.set_setting(conn, key, str(int(value)) if isinstance(value, bool) else str(value))
     return {"ok": True}
 
 

@@ -550,6 +550,10 @@ MIGRATIONS: list[str] = [
         created_at  TEXT NOT NULL
     );
     """,
+    # 11 – Kategorien, die der Benutzer nicht (mehr) will: Name in Kleinschreibung oder Kürzel
+    """
+    CREATE TABLE category_rejections (key TEXT PRIMARY KEY) WITHOUT ROWID;
+    """,
 ]
 
 

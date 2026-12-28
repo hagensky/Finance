@@ -15,23 +15,19 @@ from sqlcipher3 import dbapi2 as sqlite3
 
 from ..seed import EXPENSE, INCOME, INCOME_ONLY, KEYWORDS, PURPOSE_FIRST, PURPOSE_RELIABLE, TRANSFER
 from ..textnorm import normalize
+from ..usual import USUAL, keyword_pattern, own_match
 from . import rules
 from .learning import SURE, USABLE, Hint, Memory, Payee, payee_of
-
-
-def _keyword_pattern(words: tuple[str, ...]) -> re.Pattern:
-    # Kurze Schlagworte nur als ganzes Wort ("norma" ≠ "normal"), längere als Wortanfang.
-    parts = [re.escape(w) + (r"\b" if len(w) <= 5 else "") for w in words]
-    return re.compile(r"\b(?:" + "|".join(parts) + ")")
-
 
 # Woran derselbe Händler wiedererkannt wird: aus der PayPal-Datei, sonst aus den Angaben der Bank.
 KEY = "CASE WHEN merchant_key <> '' THEN merchant_key ELSE counterparty_key END"
 # Alles, was eine automatische Zuordnung festhält. Wer die Kategorie anders setzt, räumt es mit auf.
 CLEARED = "review = 0, category_reason = '', auto_signal = NULL, auto_category_id = NULL"
 
-_COMPILED = [(slug, _keyword_pattern(words)) for slug, words in KEYWORDS]
+_Patterns = list[tuple[str, re.Pattern]]
+_COMPILED: _Patterns = [(slug, keyword_pattern(words)) for slug, words in KEYWORDS]
 _GROUP = {slug: main for main, _, children in INCOME + EXPENSE + TRANSFER for slug in (main, *(c[0] for c in children))}
+_GROUP |= {entry.slug: entry.parent for entry in USUAL}
 
 
 @dataclass
@@ -41,19 +37,19 @@ class _Keyword:
     reliable: bool
 
 
-def _keywords(counterparty: str, purpose: str, booking_type: str, amount_cents: int) -> list[_Keyword]:
+def _keywords(counterparty: str, purpose: str, booking_type: str, amount_cents: int, patterns: _Patterns = _COMPILED) -> list[_Keyword]:
     """Passende mitgelieferte Stichwörter, das maßgebliche zuerst. Der Empfänger zählt mehr als der Verwendungszweck."""
     name, details = normalize(counterparty), normalize(f"{booking_type} {purpose}")
 
     def first(text: str, slugs=None) -> tuple[str, str] | None:
-        for slug, pattern in _COMPILED:
+        for slug, pattern in patterns:
             if (slug in slugs if slugs else slug not in INCOME_ONLY) and (hit := pattern.search(text)):
                 return slug, hit[0]
         return None
 
     if amount_cents > 0 and (hit := first(name, INCOME_ONLY) or first(details, INCOME_ONLY)):
         return [_Keyword(*hit, True)]
-    by_name, special = _in_name(name), first(details, PURPOSE_FIRST)
+    by_name, special = _in_name(name, patterns), first(details, PURPOSE_FIRST)
     if special and by_name and _GROUP[special[0]] == _GROUP[by_name[0].slug]:
         # Der Zweck sagt es nur genauer: "Muster Versicherung" mit "Kfz-Versicherung".
         return [_Keyword(*special, True)]
@@ -64,9 +60,9 @@ def _keywords(counterparty: str, purpose: str, booking_type: str, amount_cents: 
     return found
 
 
-def _in_name(name: str) -> list[_Keyword]:
+def _in_name(name: str, patterns: _Patterns) -> list[_Keyword]:
     """Stichwörter im Namen. Deuten zwei auf ganz Verschiedenes ("Kino Lichtblick"), ist keines davon verlässlich."""
-    hits = [(slug, m) for slug, pattern in _COMPILED if slug not in INCOME_ONLY and (m := pattern.search(name))]
+    hits = [(slug, m) for slug, pattern in patterns if slug not in INCOME_ONLY and (m := pattern.search(name))]
     # "uber eats" sagt mehr als "uber".
     hits = [(slug, m) for slug, m in hits if not any(
         o.start() <= m.start() and m.end() <= o.end() and len(o[0]) > len(m[0]) for _, o in hits)]
@@ -105,6 +101,12 @@ class Categorizer:
         self._conn = conn
         self.rules = [r for r in rules.load(conn) if r.category_id]
         self.by_slug = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM categories WHERE slug IS NOT NULL")}
+        # Stichwörter der gebräuchlichen Kategorien gelten, sobald es die Kategorie gibt, auch unter einem eigenen Namen.
+        present = conn.execute("SELECT id, slug, name, kind FROM categories").fetchall()
+        for entry in USUAL:
+            if entry.slug not in self.by_slug and (own := own_match(entry, present)):
+                self.by_slug[entry.slug] = own
+        self._patterns = _COMPILED + [(entry.slug, entry.pattern) for entry in USUAL if entry.slug in self.by_slug]
 
     @cached_property
     def memory(self) -> Memory:
@@ -112,7 +114,7 @@ class Categorizer:
         return Memory(self._conn, known, self._keyword_hints)
 
     def _keyword_hints(self, tx: dict, payee: Payee) -> Iterator[tuple[str, int, str]]:
-        for keyword in _keywords(payee.name, tx["purpose"], tx["booking_type"], tx["amount_cents"]):
+        for keyword in _keywords(payee.name, tx["purpose"], tx["booking_type"], tx["amount_cents"], self._patterns):
             if category_id := self.by_slug.get(keyword.slug):
                 signal = "keyword" if keyword.reliable and not payee.vague else "keyword_purpose"
                 yield signal, category_id, f"Bekanntes Stichwort „{keyword.word}“"

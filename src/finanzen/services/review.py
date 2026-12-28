@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from collections.abc import Callable
 
 from sqlcipher3 import dbapi2 as sqlite3
 
@@ -121,7 +122,8 @@ def open_count(conn: sqlite3.Connection) -> dict:
     return {"questions": len(groups), "transactions": sum(len(g) for g in groups)}
 
 
-def questions(conn: sqlite3.Connection, limit: int = 100) -> dict:
+def questions(conn: sqlite3.Connection, limit: int = 100, propose: Callable[[list[dict]], dict] | None = None) -> dict:
+    """Offene Fragen. `propose` schlägt eine neue Kategorie vor, falls keine passt."""
     ask = _asked_each_time(conn)
     groups = _groups(conn, ask)
     names = {r["id"]: dict(r) for r in conn.execute(
@@ -141,6 +143,7 @@ def questions(conn: sqlite3.Connection, limit: int = 100) -> dict:
             "each_time": (payee.key, incoming) in ask, "varied": categorizer.memory.varied(newest),
             "repeatable": bool(payee.key) and not payee.vague,
             "suggestions": [{**names[c], "reason": r} for c, r in list(offers.items())[:3]],
+            "new_category": propose(group) if propose else None,
         })
     return {
         "questions": items,
@@ -161,15 +164,18 @@ def statistics(conn: sqlite3.Connection) -> dict:
 # --- Antworten --------------------------------------------------------------------------------------
 
 
-def _states(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list]:
+def states(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list]:
     return {r["id"]: [r[c] for c in _STATE] for i in ids
             for r in conn.execute(f"SELECT id, {', '.join(_STATE)} FROM transactions WHERE id = ?", (i,))}
 
 
-def answer(conn: sqlite3.Connection, ids: list[int], category_id: int, mode: str) -> int:
-    """Frage beantworten. Liefert, wie viele weitere Umsätze sich dadurch geklärt haben."""
+def answer(conn: sqlite3.Connection, ids: list[int], category_id: int, mode: str, created: int | None = None) -> int:
+    """Frage beantworten. Liefert, wie viele weitere Umsätze sich dadurch geklärt haben.
+
+    `created`: eigens dafür angelegte Kategorie, die beim Zurücknehmen wieder verschwindet.
+    """
     affected = list({*ids, *(r[0] for r in conn.execute("SELECT id FROM transactions WHERE review <> 0"))})
-    before = _states(conn, affected)
+    before = states(conn, affected)
     payees = {(p.key, int(tx["amount_cents"] > 0)): p.name for i in ids
               for tx in conn.execute("SELECT * FROM transactions WHERE id = ?", (i,)) if (p := payee_of(dict(tx))).key and not p.vague}
     choices = [dict(r) for key in payees for r in conn.execute("SELECT * FROM payee_choices WHERE payee_key = ? AND incoming = ?", key)]
@@ -178,10 +184,10 @@ def answer(conn: sqlite3.Connection, ids: list[int], category_id: int, mode: str
         for (key, incoming), name in payees.items():
             set_choice(conn, key, incoming, name, mode, category_id)
     cleared = reconsider(conn)
-    after = _states(conn, affected)
+    after = states(conn, affected)
     log(conn, "answer", None, {
         "transactions": [[i, before[i], after[i]] for i in affected if before[i] != after[i]],
-        "payees": [[*key] for key in payees], "choices": choices})
+        "payees": [[*key] for key in payees], "choices": choices, "created": created})
     conn.execute("DELETE FROM assignment_log WHERE kind = 'answer' AND id NOT IN "
                  "(SELECT id FROM assignment_log WHERE kind = 'answer' ORDER BY id DESC LIMIT ?)", (_KEPT_ANSWERS,))
     return len([i for i in cleared if i not in ids])
@@ -196,7 +202,7 @@ def restore(conn: sqlite3.Connection, transactions: list) -> int:
     """Frühere Zuordnung zurückholen, außer der Umsatz wurde seitdem noch einmal geändert."""
     count = 0
     present = {r[0] for r in conn.execute("SELECT id FROM categories")}
-    current = _states(conn, [t[0] for t in transactions])
+    current = states(conn, [t[0] for t in transactions])
     for tx_id, before, after in transactions:
         if current.get(tx_id) == after:
             values = dict(zip(_STATE, before, strict=True))
@@ -209,11 +215,11 @@ def restore(conn: sqlite3.Connection, transactions: list) -> int:
     return count
 
 
-def undo_answer(conn: sqlite3.Connection) -> bool:
-    """Die letzte Antwort zurücknehmen. Mehrmals aufgerufen auch die davor."""
+def undo_answer(conn: sqlite3.Connection) -> dict | None:
+    """Die letzte Antwort zurücknehmen und liefern, was sie geändert hatte. Mehrmals aufgerufen auch die davor."""
     row = conn.execute("SELECT * FROM assignment_log WHERE kind = 'answer' ORDER BY id DESC LIMIT 1").fetchone()
     if row is None:
-        return False
+        return None
     changes = json.loads(row["changes"])
     restore(conn, changes["transactions"])
     conn.executemany("DELETE FROM payee_choices WHERE payee_key = ? AND incoming = ?", changes["payees"])
@@ -222,7 +228,7 @@ def undo_answer(conn: sqlite3.Connection) -> bool:
                      "SELECT :payee_key, :incoming, :name, :mode, :category_id, :created_at "
                      "WHERE :category_id IS NULL OR EXISTS (SELECT 1 FROM categories WHERE id = :category_id)", choice)
     conn.execute("DELETE FROM assignment_log WHERE id = ?", (row["id"],))
-    return True
+    return changes
 
 
 def show_older(conn: sqlite3.Connection, active: bool) -> int:

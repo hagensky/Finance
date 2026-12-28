@@ -1,7 +1,7 @@
 // Wiederverwendbare Bausteine der Oberfläche.
 import { api } from "./api.js";
 import {
-  PERIODS, centsToInput, createContext, html, link, parseEuro, periodRange, today, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  PERIODS, centsToInput, createContext, html, link, parseEuro, periodRange, query, today, useApi, useContext, useDebounced, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from "./util.js";
 
 /** Was fast jede Seite braucht: {accounts, categories, tags, taxTypes, reload, session} */
@@ -141,6 +141,15 @@ export function Modal({ title, onClose, children, footer, wide, side, onSubmit }
   return html`<dialog ref=${ref} class=${`${wide ? "wide" : ""} ${side ? "side" : ""}`} aria-label=${title} onCancel=${(e) => { e.preventDefault(); onClose(); }}>
     ${onSubmit ? html`<form onSubmit=${onSubmit}>${body}</form>` : html`<div class="modal-content">${body}</div>`}
   </dialog>`;
+}
+
+/** Weist beim Benennen einer Kategorie auf eine vorhandene hin, die dasselbe meinen könnte. `except`: die gerade bearbeitete. */
+export function SimilarCategory({ name, kind, except, action }) {
+  const settled = useDebounced(name.trim());
+  const { data } = useApi(settled ? `/categories/like${query({ name: settled, kind })}` : null);
+  const found = data?.category;
+  if (!settled || !found || found.id === except) return null;
+  return html`<${Notice} kind="warning" action=${action?.(found)}>${found.same ? "Es gibt schon" : "Vielleicht passt schon"} <strong>${found.name}</strong>${found.parent_name && ` unter „${found.parent_name}“`}.<//>`;
 }
 
 // --- Rückfragen, Meldungen und Kategorieauswahl gibt es einmal pro Anwendung ------------------------
