@@ -83,12 +83,16 @@ export function ChartCard({ title, term, subtitle, legend, table, actions, loadi
   </section>`;
 }
 
-/** Monatssäulen, eine oder mehrere Reihen. months: ["2026-01"], series: [{label, color, values}] */
-export function ColumnChart({ months, series, height = 240, extraRows, onSelect, label, tick = monthTick, heading = monthLong }) {
+/**
+ * Monatssäulen, eine oder mehrere Reihen. months: ["2026-01"], series: [{label, color, values}], color auch als Funktion je Monat.
+ * band: {low, high}, der übliche Bereich. marker: {index, label}, ein Strich vor diesem Monat.
+ */
+export function ColumnChart({ months, series, height = 240, extraRows, onSelect, label, tick = monthTick, heading = monthLong, band: usual, marker }) {
   const [ref, width] = useWidth();
   const [active, setActive] = useState(null);
-  const left = 62, right = 8, top = 12, bottom = 26;
-  const values = series.flatMap((s) => s.values);
+  const left = 62, right = 8, top = marker ? 30 : 12, bottom = 26;
+  const colorOf = (s, i) => (typeof s.color === "function" ? s.color(i) : s.color);
+  const values = [...series.flatMap((s) => s.values), ...(usual ? [usual.high] : [])];
   const ticks = niceTicks(Math.min(0, ...values), Math.max(0, ...values));
   const low = ticks[0], high = ticks[ticks.length - 1];
   const y = (v) => top + ((high - v) / (high - low)) * (height - top - bottom);
@@ -97,7 +101,7 @@ export function ColumnChart({ months, series, height = 240, extraRows, onSelect,
   const group = bar * series.length + 2 * (series.length - 1);
   const every = Math.max(1, Math.ceil(44 / Math.max(band, 1)));
   const rows = (i) => [
-    ...series.map((s) => ({ label: s.label, value: eur0(s.values[i]), color: s.color })),
+    ...series.map((s) => ({ label: s.label, value: eur0(s.values[i]), color: colorOf(s, i) })),
     ...(extraRows ? extraRows(i) : []),
   ];
   const move = (event) => {
@@ -111,6 +115,7 @@ export function ColumnChart({ months, series, height = 240, extraRows, onSelect,
       ${ticks.map((t) => html`<g key=${t}>
         <line class=${t === 0 ? "baseline" : "gridline"} x1=${left} x2=${width - right} y1=${y(t)} y2=${y(t)} />
         <text class="tick" x=${left - 8} y=${y(t) + 4} text-anchor="end">${eur0(t)}</text></g>`)}
+      ${usual && html`<rect class="usual" x=${left} y=${y(usual.high)} width=${Math.max(0, width - left - right)} height=${Math.max(2, y(usual.low) - y(usual.high))} />`}
       ${months.map((month, i) => {
         const x = left + band * i;
         const summary = `${heading(month)}: ${rows(i).map((r) => `${r.label} ${r.value}`).join(", ")}`;
@@ -119,11 +124,13 @@ export function ColumnChart({ months, series, height = 240, extraRows, onSelect,
             onFocus=${() => setActive(i)} onBlur=${() => setActive(null)} onClick=${() => onSelect?.(month)}
             onKeyDown=${(e) => e.key === "Enter" && onSelect?.(month)}>
           <rect class="hit" x=${x} y=${top} width=${band} height=${height - top} />
-          ${series.map((s, j) => s.values[i] !== 0 && html`<path key=${s.label} fill=${s.color}
+          ${series.map((s, j) => s.values[i] !== 0 && html`<path key=${s.label} fill=${colorOf(s, i)}
             d=${columnPath(x + (band - group) / 2 + j * (bar + 2), bar, y(0), y(s.values[i]))} />`)}
           ${i % every === 0 && html`<text class="tick" x=${x + band / 2} y=${height - 8} text-anchor="middle">${tick(month)}</text>`}
         </g>`;
       })}
+      ${marker && html`<g><line class="marker" x1=${left + band * marker.index} x2=${left + band * marker.index} y1=${10} y2=${y(0)} />
+        <text class="tick strong" x=${left + band * marker.index + (marker.index * 2 > months.length ? -7 : 7)} y=${18} text-anchor=${marker.index * 2 > months.length ? "end" : "start"}>${marker.label}</text></g>`}
     </svg>`}
     ${active != null && html`<${Tooltip} x=${left + band * active + band / 2 + group / 2} y=${Math.max(40, top_(active))} width=${width}
       title=${heading(months[active])} rows=${rows(active)} note=${onSelect && "Klick zeigt die Umsätze"} />`}
@@ -248,6 +255,30 @@ export function BarList({ items, color, onSelect, total, limit = 10 }) {
     ${shown.flatMap((item) => [row(item), ...(open.has(item.key) ? item.children.map((c) => row(c, true)) : [])])}
     ${items.length > limit && html`<button class="quiet small" onClick=${() => setAll(!all)}>${all ? "Weniger anzeigen" : `${items.length - limit} weitere anzeigen`}</button>`}
   </div>`;
+}
+
+/**
+ * Wie aus einem Betrag ein anderer wird, Zeile für Zeile. rows: [{key, label, total}] für Anfang und Ende,
+ * [{key, label, change, note, muted}] für die Schritte dazwischen. Blau ist gut, Orange kostet mehr.
+ */
+export function Waterfall({ rows, active, onSelect }) {
+  let level = 0;
+  const spans = rows.map((row) => {
+    const span = row.total != null ? [0, row.total] : [level, level + row.change];
+    level = span[1];
+    return span;
+  });
+  const low = Math.min(0, ...spans.flat()), high = Math.max(1, ...spans.flat());
+  const at = (value) => ((value - low) / (high - low)) * 100;
+  return html`<div class="waterfall">${rows.map((row, i) => {
+    const [from, to] = spans[i];
+    const color = row.total != null || row.muted ? "var(--baseline)" : row.change > 0 ? INCOME : EXPENSE;
+    const cells = html`<span class="waterfall-label">${row.label}</span>
+      <span class="waterfall-track" aria-hidden="true"><i style=${`left:${Math.min(at(from), at(to))}%;width:${Math.abs(at(to) - at(from))}%;background:${color}`}></i>${i < rows.length - 1 && html`<b style=${`left:${at(to)}%`}></b>`}</span>
+      <span class="num">${row.total != null ? eur0(row.total) : signed(row.change, eur0)}</span><span class="waterfall-note">${row.note}</span>`;
+    return row.total == null && onSelect ? html`<button key=${row.key} class=${`waterfall-row ${active === row.key ? "active" : ""}`} aria-expanded=${active === row.key} onClick=${() => onSelect(row.key)}>${cells}</button>`
+      : html`<div key=${row.key} class=${`waterfall-row ${row.total != null ? "total" : ""}`}>${cells}</div>`;
+  })}</div>`;
 }
 
 /** Füllstand eines Budgets. Der Strich zeigt, wie weit der Monat ist. */

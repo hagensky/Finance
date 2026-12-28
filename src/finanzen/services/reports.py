@@ -13,7 +13,7 @@ from .ledger import balance_series, load_ledgers
 from .schedule import add_months, month_end, month_start
 
 
-def _entries(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None) -> list[sqlite3.Row]:
+def booked(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None) -> list[sqlite3.Row]:
     """Einnahmen und Ausgaben im Zeitraum. Erstattungen in Ausgabenkategorien mindern die Ausgaben."""
     query = """SELECT e.*, c.name AS category_name, c.parent_id,
                       COALESCE(c.kind, CASE WHEN e.amount_cents > 0 THEN 'income' ELSE 'expense' END) AS kind
@@ -81,11 +81,11 @@ def _pending_income(conn: sqlite3.Connection, today: date) -> int:
 
 def summary(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None = None, today: date | None = None) -> dict:
     today = today or date.today()
-    entries = _entries(conn, start, end, account_ids)
+    entries = booked(conn, start, end, account_ids)
     before_start, before_end = previous_period(start, end)
     earliest = conn.execute("SELECT MIN(booking_date) FROM transactions").fetchone()[0]
     has_history = earliest is not None and earliest <= before_start.isoformat()
-    previous = _totals(_entries(conn, before_start, before_end, account_ids)) if has_history else None
+    previous = _totals(booked(conn, before_start, before_end, account_ids)) if has_history else None
 
     months = {m: {"month": m, "income_cents": 0, "expense_cents": 0} for m in _months_between(start, end)}
     payees: dict[str, dict] = {}
@@ -148,7 +148,7 @@ def category_tree(conn: sqlite3.Connection, entries: list[sqlite3.Row], kind: st
 
 def matrix(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int] | None = None) -> dict:
     """Kategorien × Monate für die Detailauswertung."""
-    entries = _entries(conn, start, end, account_ids)
+    entries = booked(conn, start, end, account_ids)
     months = _months_between(start, end)
     info = {r["id"]: dict(r) for r in conn.execute("SELECT id, name, parent_id, sort_order FROM categories")}
     cells: dict[str, dict[int | None, dict[str, int]]] = {
@@ -188,7 +188,7 @@ def year_comparison(conn: sqlite3.Connection, year: int, account_ids: list[int] 
     before_start, before_end = date(year - 1, 1, 1), add_months(end, -12)
     if end == month_end(end):
         before_end = month_end(before_end)  # Ende Februar im Schaltjahr
-    current, previous = _entries(conn, start, end, account_ids), _entries(conn, before_start, before_end, account_ids)
+    current, previous = booked(conn, start, end, account_ids), booked(conn, before_start, before_end, account_ids)
 
     def monthly(entries: list[sqlite3.Row]) -> list[dict]:
         months = [{"month": f"{year}-{m:02}", "income_cents": 0, "expense_cents": 0} for m in range(1, end.month + 1)]
@@ -261,7 +261,7 @@ def tags(conn: sqlite3.Connection, start: date, end: date, account_ids: list[int
     for row in conn.execute("SELECT transaction_id, tag_id FROM current_tags"):
         tagged[row["transaction_id"]].append(row["tag_id"])
     groups: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    for e in _entries(conn, start, end, account_ids):
+    for e in booked(conn, start, end, account_ids):
         for tag_id in tagged.get(e["tx_id"], ()):
             groups[tag_id].append(e)
     result = []
@@ -297,7 +297,7 @@ def month_pace(conn: sqlite3.Connection, today: date, account_ids: list[int] | N
 
     def cumulative(start: date, last: date) -> list[int]:
         per_day = [0] * month_end(start).day
-        for e in _entries(conn, start, last, account_ids):
+        for e in booked(conn, start, last, account_ids):
             if e["kind"] == "expense":
                 per_day[int(e["booking_date"][8:]) - 1] -= e["amount_cents"]
         total, result = 0, []
@@ -323,7 +323,7 @@ def category_averages(conn: sqlite3.Connection, today: date) -> dict:
     months = _comparison_months(conn, today)
     totals: dict[int, int] = defaultdict(int)
     for month in months:
-        for e in _entries(conn, month, month_end(month), None):
+        for e in booked(conn, month, month_end(month), None):
             if e["kind"] == "expense":
                 for category_id in {e["category_id"], e["parent_id"]} - {None}:
                     totals[category_id] -= e["amount_cents"]
@@ -333,7 +333,7 @@ def category_averages(conn: sqlite3.Connection, today: date) -> dict:
 def budget_status(conn: sqlite3.Connection, today: date) -> list[dict]:
     first = month_start(today)
     spent: dict[int, int] = defaultdict(int)
-    for e in _entries(conn, first, month_end(today), None):
+    for e in booked(conn, first, month_end(today), None):
         if e["category_id"] is None or e["booking_date"] > today.isoformat():
             continue
         spent[e["category_id"]] -= e["amount_cents"]

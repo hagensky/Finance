@@ -249,15 +249,18 @@ export const TOPICS = [
       "Sieht eine Zahl seltsam aus, liegt es meist an einer Umbuchung, die als Einnahme oder Ausgabe zählt. Klicke auf den Betrag und sieh nach.",
     ], to: [["auswertung", "Zur Auswertung"]], see: ["umbuchungen", "schlagwoerter-steuer"] },
 
-  { id: "sparpotenzial", group: "Auswerten und planen", title: "Sparpotenzial nutzen", pages: ["sparpotenzial"], words: "sparen verschwenden verzichtbar nötig abos teurer kündigen vormerken",
+  { id: "sparpotenzial", group: "Auswerten und planen", title: "Sparpotenzial nutzen", pages: ["sparpotenzial"], words: "sparen verschwenden trend mehr weniger teurer häufiger verzichtbar nötig abos kündigen vormerken",
     text: [
-      "Die Seite zeigt, was an deinen Ausgaben auffällt, auf ein Jahr hochgerechnet: Kategorien mit deutlich mehr Ausgaben, teurer gewordene oder ähnliche Verträge, viele kleine Zahlungen. Sie urteilt nicht. Ob sich etwas lohnt, entscheidest du.",
+      "Oben steht, was dir im Monat bleibt und warum es mehr oder weniger ist als vor einem Jahr. Blaue Balken sind gut für dich, orange kosten dich mehr. Ein Klick auf eine Zeile zeigt den Verlauf und woran es liegt: an einem neuen Empfänger, an mehr Einkäufen oder an höheren Preisen.",
       { steps: [
-        "Unter *Nötig oder verzichtbar?* einmal festlegen, worüber du frei entscheiden kannst.",
-        "Bei jedem Punkt wählen: *Passt so* blendet ihn aus, bis sich etwas ändert. Oder du merkst eine Änderung vor.",
-        "Mit *Wirkung im Forecast ansehen* siehst du, was die Vorsätze zusammen bringen.",
+        "Unter *Was kannst du tun?* stehen höchstens drei Vorschläge, das Wichtigste zuerst. Vormerken genügt, den Betrag kannst du ändern.",
+        "Was so bleiben soll, blendest du mit *Passt so* aus, bis sich daran etwas ändert.",
+        "Unter *Dranbleiben* siehst du jeden Monat, ob es geklappt hat und was es gebracht hat.",
       ] },
-      "Kündigen musst du selbst beim Anbieter. Finanzen merkt, wenn nichts mehr abgebucht wird.",
+      { head: "Wann etwas ein Trend ist" },
+      "Ausgaben schwanken immer. Finanzen spricht erst von einem Trend, wenn die Veränderung größer ist als dein übliches Auf und Ab und auch gegenüber denselben Monaten im Vorjahr besteht. Dafür braucht es mindestens neun volle Monate. Ein einzelner teurer Einkauf ist kein Trend, er steht als *einmalig* dabei. Eine kleine Unsicherheit bleibt: Der Beginn ist geschätzt, und ab und zu ist es doch nur Zufall.",
+      { head: "Woher die Vorschläge kommen" },
+      "Aus deinen eigenen Zahlen, nicht aus Empfehlungen anderer. Bei gestiegenen Ausgaben ist es der halbe Weg zurück, bei Verzichtbarem der Schnitt deiner sechs günstigeren Monate. Was verzichtbar ist, legst du unter *Nötig oder verzichtbar?* fest. Kündigen musst du selbst beim Anbieter. Finanzen merkt, wenn nichts mehr abgebucht wird.",
     ], to: [["sparpotenzial", "Zum Sparpotenzial"]], see: ["vertraege", "forecast"] },
 
   { id: "forecast", group: "Auswerten und planen", title: "Den Forecast verstehen", pages: ["forecast"], words: "prognose vorhersage zukunft bandbreite warnschwelle was wäre wenn saisonal geplante zahlung bergab alltagskonten",

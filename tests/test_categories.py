@@ -8,7 +8,7 @@ import pytest
 from conftest import category_id, make_account
 
 from finanzen import db, seed
-from finanzen.services import marks, savings
+from finanzen.services import marks, spending
 
 
 def names(conn, parent: str | None = None) -> list[str]:
@@ -69,8 +69,8 @@ def test_new_database_has_every_category_once(conn):
 
 
 def test_rental_and_business_are_not_optional(conn):
-    facts = savings._Facts(conn, date(2026, 12, 20))
-    assert {savings._need(facts, category_id(conn, slug)) for slug in ("rental", "rental_repairs", "business", "business_travel")} == {"needed"}
+    facts = spending.Facts(conn, date(2026, 12, 20))
+    assert {spending.need_of(facts, category_id(conn, slug)) for slug in ("rental", "rental_repairs", "business", "business_travel")} == {"needed"}
 
 
 def test_business_expenses_have_their_own_group(conn):

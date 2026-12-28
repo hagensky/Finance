@@ -107,10 +107,11 @@ def _giro(today: date, rng: random.Random) -> list[RawTransaction]:
             when = month.replace(day=day)
             if when.weekday() == 5 or (when.weekday() == 2 and rng.random() < 0.55):
                 shop = rng.choice(["REWE Markt GmbH", "EDEKA Neumann", "ALDI SE", "Lidl", "REWE Markt GmbH"])
-                add(when, -rng.uniform(18, 92), shop, f"Kartenzahlung Filiale {rng.randint(100, 999)}", "Kartenzahlung")
+                # Seit elf Monaten kostet ein Einkauf mehr, seit acht Monaten wird seltener getankt: zwei Trends für „Sparpotenzial“.
+                add(when, -rng.uniform(18, 92) * (1.2 if index >= MONTHS - 11 else 1), shop, f"Kartenzahlung Filiale {rng.randint(100, 999)}", "Kartenzahlung")
             if rng.random() < 0.07:
                 add(when, -rng.uniform(6, 34), "dm-drogerie markt", "Kartenzahlung", "Kartenzahlung")
-            if rng.random() < 0.055:
+            if rng.random() < (0.07 if index < MONTHS - 8 else 0.025):
                 add(when, -rng.uniform(42, 78), "ARAL Station", "Kartenzahlung Tanken", "Kartenzahlung")
             if rng.random() < 0.05:
                 add(when, -rng.uniform(3, 16), "Bäckerei Sonnenkorn", "Kartenzahlung", "Kartenzahlung")
@@ -136,12 +137,12 @@ def _card(today: date, rng: random.Random) -> tuple[list[RawTransaction], list[R
         lines = [(month.replace(day=8), 10.99, "Spotify AB", "")]
         for day in range(1, month_end(month).day + 1):
             for shop, low, high, chance in shops:
-                if rng.random() < chance:
+                # Seit drei Monaten halb so oft ins Café, wie vorgemerkt (siehe `load`).
+                if rng.random() < (chance / 2 if shop.startswith("Café") and index >= MONTHS - 3 else chance):
                     lines.append((month.replace(day=day), rng.uniform(low, high), shop, ""))
-        if index >= MONTHS - 12:
-            # Neue Gewohnheit im letzten Jahr, ohne Zufall: Unter „Sparpotenzial“ soll immer eine gestiegene Kategorie stehen.
-            lines += [(month.replace(day=4 + 13 * n + index * 5 % 9), 21.5 + (index * 7 + n * 4) % 12, "Konzertkasse Musterstadt", "Karten")
-                      for n in range(2)]
+        if index >= MONTHS - 7:
+            # Neue Gewohnheit seit sieben Monaten, ohne Zufall: Unter „Sparpotenzial“ soll es immer einen Vorschlag dazu geben.
+            lines += [(month.replace(day=3 + 5 * n + index % 3), 19.5 + (index * 7 + n * 4) % 9, "Blitz Lieferdienst", "Bestellung") for n in range(4 + index % 2)]
         if month.month == 12:
             # Jedes Jahr andere Läden, sonst sähe es nach einem jährlichen Vertrag aus.
             toys, jeweller = [("Spielwaren Kunterbunt", "Juwelier Sommer"), ("Holzspielzeug Linde", "Uhren Winter"),
@@ -256,7 +257,7 @@ def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
     for name, slug in (("Musterbank Autofinanz", "loan"), ("Beispiel Broker", "saving"), ("Tierheim Musterstadt e. V.", "donations"),
                        ("Akademie Beispiel", "education"), ("Raumgestaltung Muster", "rental_repairs"),
                        ("Fachverlag Kompass", "business_education"), ("Lesewelt Buchhandel", "education"),
-                       ("Lieferdienst Pronto", "restaurants"), ("Spielekiste Online", "hobby")):
+                       ("Lieferdienst Pronto", "restaurants"), ("Blitz Lieferdienst", "restaurants"), ("Spielekiste Online", "hobby")):
         category = conn.execute("SELECT id FROM categories WHERE slug = ?", (slug,)).fetchone()[0]
         review.assign(conn, ids(name), category)
     reconsider(conn)
@@ -324,13 +325,14 @@ def load(conn: sqlite3.Connection, today: date | None = None) -> None:
         ("Neues Auto", 15_000_00, add_months(month_start(today), 26).isoformat(), ids[2], 3, db.now_iso())])
     recurring.refresh(conn, today)
     conn.execute("UPDATE recurring SET status = 'active' WHERE status = 'suggested' AND name NOT LIKE 'FitWerk%'")
-    # Zwei vorgemerkte Änderungen, damit die Seite „Sparpotenzial“ auch das zeigt.
-    for name, column, limit in (("FitWerk", "recurring_id", None), ("Café Morgenrot", "payee_key", 25_00)):
+    # Zwei vorgemerkte Änderungen, eine frische und eine von vor drei Monaten, bei der sich schon etwas zeigt.
+    earlier = add_months(month_start(today), -3) - timedelta(days=2)
+    for name, column, limit, since in (("FitWerk", "recurring_id", None, today), ("Café Morgenrot", "payee_key", 25_00, earlier)):
         source = "SELECT id FROM recurring WHERE name LIKE ?" if column == "recurring_id" else "SELECT counterparty_key FROM transactions WHERE counterparty LIKE ?"
         target = dict.fromkeys(("recurring_id", "category_id", "payee_key")) | {column: conn.execute(source, (f"{name}%",)).fetchone()[0]}
-        title, before = savings.cost_of(conn, target, today)
+        title, before = savings.cost_of(conn, target, since)
         conn.execute(f"INSERT INTO savings_plans({column}, name, limit_cents, before_cents, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (target[column], title, limit, before, db.now_iso()))
+                     (target[column], title, limit, before, f"{since}T12:00:00+00:00"))
     conn.execute(
         """INSERT INTO recurring(name, account_id, category_id, amount_cents, interval, anchor_date, status, source, created_at)
            VALUES ('Sommerurlaub (Anzahlung)', ?, ?, ?, 'once', ?, 'active', 'manual', ?)""",

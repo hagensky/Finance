@@ -296,6 +296,33 @@ tr.selected td { background: var(--accent-soft); }
 .finding-cost { min-width: 84px; text-align: right; }
 .finding-actions { gap: 4px; justify-content: flex-end; }
 .actions-cell .finding-actions { gap: 0; flex-wrap: nowrap; margin-right: -10px; }
+.finding .num.positive strong { font-weight: 640; }
+.waterfall { display: grid; gap: 0 14px; grid-template-columns: max-content minmax(140px, 1.2fr) max-content minmax(180px, 1.4fr); }
+.waterfall-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; justify-content: normal; gap: 0 14px; text-align: left; min-height: 38px; padding: 0 8px; margin: 0 -8px; border: 0; border-radius: 7px; background: none; font-weight: 400; white-space: normal; }
+button.waterfall-row:hover, .waterfall-row.active { background: var(--hover); }
+.waterfall-row.total .waterfall-label, .waterfall-row .num { font-weight: 620; }
+.waterfall-track { position: relative; align-self: stretch; }
+.waterfall-track i { position: absolute; top: 8px; bottom: 8px; min-width: 2px; border-radius: 4px; }
+.waterfall-track b { position: absolute; bottom: -8px; height: 16px; border-left: 1px solid var(--baseline); }
+.waterfall-note { color: var(--text-secondary); font-size: 13px; }
+.detail .two { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; }
+.causes { list-style: none; padding: 0; margin: 6px 0 0; }
+.causes li { display: grid; grid-template-columns: minmax(0, 1fr) 80px minmax(92px, max-content); gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); }
+.causes a { color: inherit; } .causes .num { font-weight: 600; }
+.difference { position: relative; height: 18px; background: linear-gradient(var(--baseline), var(--baseline)) center / 1px 100% no-repeat; }
+.difference i { position: absolute; top: 2px; height: 14px; border-radius: 3px; }
+.band-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--muted-series); opacity: 0.3; }
+.chart .usual { fill: var(--muted-series); opacity: 0.18; } .chart .marker { stroke: var(--text); stroke-dasharray: 3 3; }
+.levers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.lever { display: flex; flex-direction: column; gap: 6px; } .lever h3 { font-size: 15px; } .lever .row { margin-top: auto; padding-top: 8px; gap: 6px; }
+.lever-effect { font-size: 26px; font-weight: 640; letter-spacing: -0.01em; } .lever-effect span { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--text-secondary); }
+.quarters th, .quarters td { border: 0; padding: 2px 3px; vertical-align: middle; } .quarters tr > :first-child { padding-left: 10px; } .quarters th { text-align: center; font-weight: 400; } .quarters td:first-child { white-space: nowrap; padding-right: 14px; } .quarters .trend { text-align: left; padding-left: 14px; min-width: 190px; }
+.quarters .cell > span { display: block; min-width: 82px; line-height: 28px; border-radius: 5px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.quarters button.link { color: inherit; }
+.quarters .same, .levels .same { background: var(--sunken); color: var(--text-secondary); font-weight: 400; }
+.quarters .more-1, .levels .more-1 { background: color-mix(in srgb, var(--series-2) 38%, var(--surface)); } .quarters .more-2, .levels .more-2 { background: var(--series-2); color: #191919; }
+.quarters .less-1, .levels .less-1 { background: color-mix(in srgb, var(--series-1) 38%, var(--surface)); } .quarters .less-2, .levels .less-2 { background: var(--series-1); color: #fff; }
+.levels { margin: 12px 0 4px; }
 .need-bar { display: flex; gap: 2px; height: 20px; margin: 4px 0 10px; }
 .need-bar span { border-radius: 4px; min-width: 4px; }
 .need-bar .needed, .need-list .needed { background: var(--baseline); }
@@ -413,6 +440,8 @@ input.help-search { max-width: 560px; }
   main { padding: 18px 14px 40px; }
   .grid > * { grid-column: 1 / -1; } .form-grid, .scenario, .stats.three { grid-template-columns: 1fr; }
   .tx-table .col-account { display: none; }
+  .waterfall { grid-template-columns: max-content minmax(60px, 1fr) max-content; } .waterfall-note { grid-column: 1 / -1; margin-top: -6px; padding-bottom: 6px; } .waterfall-note:empty { display: none; }
+  .detail .two { grid-template-columns: minmax(0, 1fr); }
   .notice { flex-wrap: wrap; } .notice-text { flex-basis: 220px; } .card-head .num { white-space: normal; }
 }
 @media print {

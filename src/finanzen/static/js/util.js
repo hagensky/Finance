@@ -75,6 +75,10 @@ export const monthLong = dateFormat({ month: "long", year: "numeric" });
 export const monthName = dateFormat({ month: "long" });
 export const monthShort = dateFormat({ month: "short" });
 export const monthTick = (text) => (text.slice(5, 7) === "01" ? `${monthShort(text)} ${text.slice(2, 4)}` : monthShort(text));
+/** Monat für „seit …“: ohne Jahr, solange er nicht länger als elf Monate zurückliegt. */
+export const sinceMonth = (text) => (text >= monthStart(today(), -11) ? monthName(text) : monthLong(text));
+/** Zahl mit höchstens einer Nachkommastelle, etwa „5,3“. */
+export const decimal1 = (value) => minus(new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(value));
 export const dateTimeDe = (text) =>
   text ? new Date(text).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
 /** Name, unter dem ein Umsatz erscheint: der eigentliche Händler, falls er über PayPal bekannt ist. */
