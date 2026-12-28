@@ -47,6 +47,7 @@ function Notices({ board, reload }) {
     ...board.gaps.map((g) => ["warning", html`<strong>${g.account}:</strong> Zwischen ${dateDe(g.from)} und ${dateDe(g.to)} fehlen Umsätze über ${eur(g.difference_cents)}.`, link("konten"), "Konto ansehen"]),
     ...board.price_changes.map((p) => ["info", html`<strong>${p.name}</strong> ${p.to_cents > 0 ? "bringt" : "kostet"} seit ${dateDe(p.date)} ${eur(Math.abs(p.to_cents))} statt ${eur(Math.abs(p.from_cents))}.`, ...contract(p.recurring_id), hide(p.recurring_id, "price_change", p.date)]),
     ...board.cancel_reminders.map((c) => ["warning", html`<strong>${c.name}:</strong> Kündigungsfrist endet am ${dateDe(c.cancel_by)}.`, ...contract(c.recurring_id), hide(c.recurring_id, "cancel_by", c.cancel_by)]),
+    ...(board.review.questions ? [["info", `${count(board.review.transactions, "neuer Umsatz lässt", "neue Umsätze lassen")} sich nicht sicher zuordnen. ${count(board.review.questions, "Frage klärt", "Fragen klären")} das.`, link("pruefen"), "Zuordnung prüfen"]] : []),
     ...(board.uncategorized_count ? [["info", `${count(board.uncategorized_count, "Umsatz hat", "Umsätze haben")} noch keine Kategorie.`, link("umsaetze", { category: "none", period: "all" }), "Zuordnen"]] : []),
     ...(board.suggested_count ? [["info", `${count(board.suggested_count, "regelmäßige Zahlung", "regelmäßige Zahlungen")} neu erkannt.`, link("vertraege"), "Prüfen"]] : []),
   ];

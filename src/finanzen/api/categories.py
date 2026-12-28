@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..services import enrich, marks, recurring, rules, savings
+from ..services.categorize import CLEARED
 from .deps import Db, TaxType, require, update_row
 
 router = APIRouter(prefix="/api", tags=["Kategorien und Regeln"])
@@ -93,11 +94,12 @@ def delete_category(category_id: int, conn: Db, move_to: int | None = None) -> d
         if target["parent_id"] == category_id:
             raise HTTPException(422, "Die Zielkategorie würde als Unterkategorie mit gelöscht. Bitte eine andere wählen.")
         savings.move_category(conn, category_id, move_to, date.today())
-        for table in ("transactions", "transaction_splits", "rules", "recurring"):
+        for table in ("transactions", "transaction_splits", "rules", "recurring", "payee_choices"):
             conn.execute(f"UPDATE {table} SET category_id = ? WHERE category_id = ?", (move_to, category_id))
+        conn.execute("UPDATE transactions SET auto_category_id = ? WHERE auto_category_id = ?", (move_to, category_id))
         # Gibt es für die Zielkategorie im selben Monat schon einen saisonalen Posten, gilt der.
         conn.execute("UPDATE OR IGNORE seasonal_items SET category_id = ? WHERE category_id = ?", (move_to, category_id))
-    conn.execute("UPDATE transactions SET category_source = NULL WHERE category_id = ? OR category_id IN "
+    conn.execute(f"UPDATE transactions SET category_source = NULL, {CLEARED} WHERE category_id = ? OR category_id IN "
                  "(SELECT id FROM categories WHERE parent_id = ?)", (category_id, category_id))
     conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
     rules.remove_empty(conn)
@@ -151,7 +153,7 @@ def create_rule(body: RuleIn, conn: Db) -> dict:
            VALUES (:field, :match_type, :pattern, :amount_min, :amount_max, :account_id, :category_id, :tag_id, :tax_type,
                    :priority, :active, :created_at)""",
         {**_values(conn, body), "created_at": db.now_iso()}).lastrowid
-    return {"id": rule_id, "changed": enrich.everything(conn)[0]}
+    return {"id": rule_id, "changed": enrich.rules_changed(conn)}
 
 
 @router.put("/rules/{rule_id}")
@@ -159,13 +161,13 @@ def update_rule(rule_id: int, body: RuleIn, conn: Db) -> dict:
     require(conn, "rules", rule_id, "Regel")
     _validate_rule(conn, body)
     update_row(conn, "rules", rule_id, _values(conn, body))
-    return {"ok": True, "changed": enrich.everything(conn)[0]}
+    return {"ok": True, "changed": enrich.rules_changed(conn)}
 
 
 @router.delete("/rules/{rule_id}")
 def delete_rule(rule_id: int, conn: Db) -> dict:
     conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
-    return {"ok": True, "changed": enrich.everything(conn)[0]}
+    return {"ok": True, "changed": enrich.rules_changed(conn)}
 
 
 @router.post("/categorize")

@@ -254,9 +254,13 @@ def test_categorise_and_apply_to_similar(client):
                                                   "counterparty": "Hof Birkental"}).json()["id"] for d in (1, 2, 3)]
     assert client.get("/api/accounts").json()[0]["balance_cents"] == 8_500
     target = category(client, "groceries")
-    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": target}).json()["similar"] == 2
-    client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": target, "apply_similar": True})
+    # Die beiden anderen waren noch offen, eine Antwort klärt sie mit.
+    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": target}).json() == {"ok": True, "similar": 0, "changed": 2}
     assert {i["category_id"] for i in client.get("/api/transactions").json()["items"]} == {target}
+    other = category(client, "bakery")
+    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": other}).json() == {"ok": True, "similar": 2, "changed": 0}
+    client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": other, "apply_similar": True})
+    assert {i["category_id"] for i in client.get("/api/transactions").json()["items"]} == {other}
 
 
 def test_splits_must_add_up(filled):

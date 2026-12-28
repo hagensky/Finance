@@ -265,6 +265,9 @@ def refresh(conn: sqlite3.Connection, transaction_ids: list[int]) -> None:
         # Bei Amazon bleibt Amazon der Händler, neu sind nur die Artikel.
         merchants = list(dict.fromkeys(o["merchant"] for o in linked if o["provider"] == "paypal"))
         names = list(dict.fromkeys(i["name"] for o in linked for i in o["items"]))
+        # Worauf sich die bisherige Kategorie stützte, gilt nicht mehr.
+        conn.execute("UPDATE transactions SET category_id = NULL, category_source = NULL WHERE id = ? AND merchant <> '' AND merchant <> ? "
+                     "AND category_source IN ('learned', 'keyword')", (tx_id, ", ".join(merchants)))
         conn.execute("UPDATE transactions SET merchant = ?, merchant_key = ?, merchant_items = ? WHERE id = ?",
                      (", ".join(merchants), counterparty_key(merchants[0]) if len(merchants) == 1 else "",
                       " · ".join(names), tx_id))
@@ -295,14 +298,15 @@ def split_mixed(conn: sqlite3.Connection, transaction_ids: list[int] | None = No
             continue
         totals: dict[int | None, list] = {}
         for part in parts:
-            category_id, _ = categorizer.categorize({**tx, **part})
-            total = totals.setdefault(category_id or tx["category_id"], [0, []])
+            decision = categorizer.categorize({**tx, **part})
+            total = totals.setdefault(decision.category_id if decision.sure else tx["category_id"], [0, []])
             total[0] += part["amount_cents"]
             total[1].append(part["label"])
         if len(totals) > 1:
             conn.executemany(
                 "INSERT INTO transaction_splits(transaction_id, category_id, amount_cents, note) VALUES (?, ?, ?, ?)",
                 [(tx_id, category_id, amount, " · ".join(names)[:200]) for category_id, (amount, names) in totals.items()])
+            conn.execute("UPDATE transactions SET review = 0 WHERE id = ?", (tx_id,))
 
 
 def _parts(conn: sqlite3.Connection, tx: dict) -> list[dict]:

@@ -4,6 +4,7 @@ import { html, link, readRoute, render, useCallback, useEffect, useErrorBoundary
 import { Login, RenewRecoveryKey, ShowRecoveryKey } from "./pages/login.js";
 import { Dashboard } from "./pages/dashboard.js";
 import { Transactions } from "./pages/transactions.js";
+import { Review } from "./pages/review.js";
 import { Reports } from "./pages/reports.js";
 import { Savings } from "./pages/savings.js";
 import { Forecast } from "./pages/forecast.js";
@@ -37,8 +38,8 @@ const ADMIN = [
   ["einstellungen", "Einstellungen", "settings", Settings],
 ];
 
-// Seiten zu einem einzelnen Konto; im Menü ist dann „Konten“ markiert.
-const ACCOUNT_PAGES = [["depot", "Depot", null, Depot], ["kredit", "Kredit", null, Loan]];
+// Seiten ohne eigenen Menüpunkt. [Adresse, Titel, im Menü markierte Seite, Komponente]
+const SUB_PAGES = [["pruefen", "Zuordnung prüfen", "umsaetze", Review], ["depot", "Depot", "konten", Depot], ["kredit", "Kredit", "konten", Loan]];
 
 function NavLink({ page, current }) {
   const [path, title, icon] = page;
@@ -75,8 +76,8 @@ function Shell({ session, onLogout, onRecoveryKey, onQuit }) {
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
   }, []);
-  const current = [...PAGES, ...ADMIN, ...ACCOUNT_PAGES].find((p) => p[0] === route.page) || PAGES[0];
-  const marked = ACCOUNT_PAGES.includes(current) ? "konten" : current[0];
+  const current = [...PAGES, ...ADMIN, ...SUB_PAGES].find((p) => p[0] === route.page) || PAGES[0];
+  const marked = SUB_PAGES.includes(current) ? current[2] : current[0];
   useEffect(() => {
     document.title = `${current[1]} · Finanzen${session.demo ? " (Demo)" : ""}`;
     scrollTo(0, 0);

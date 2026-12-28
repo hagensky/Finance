@@ -13,7 +13,7 @@ from ..db import now_iso
 from ..importers.base import ParsedStatement, RawTransaction
 from ..textnorm import counterparty_key, token_similarity
 from . import enrich, ledger
-from .categorize import Categorizer
+from .categorize import Categorizer, Decision
 from .transfers import release_orphans
 
 NEW = "new"
@@ -137,7 +137,8 @@ def plan(conn: sqlite3.Connection, account_id: int, transactions: list[RawTransa
 _COLUMNS = (
     "account_id", "booking_date", "value_date", "amount_cents", "original_amount", "counterparty",
     "counterparty_iban", "counterparty_key", "purpose", "booking_type", "creditor_id", "mandate_ref",
-    "end_to_end_ref", "category_id", "category_source", "source", "origin", "import_id", "fingerprint", "created_at",
+    "end_to_end_ref", "category_id", "category_source", "category_reason", "review", "auto_signal", "auto_category_id",
+    "confirmed_at", "source", "origin", "import_id", "fingerprint", "created_at",
 )
 
 
@@ -156,8 +157,9 @@ def _values(tx: RawTransaction, account_id: int, source: str, import_id: int | N
         "creditor_id": tx.creditor_id,
         "mandate_ref": tx.mandate_ref,
         "end_to_end_ref": tx.end_to_end_ref,
-        "category_id": None,
-        "category_source": None,
+        **Decision(None, None).columns(),
+        "review": 0,
+        "confirmed_at": None,
         "source": source,
         "origin": origin,
         "import_id": import_id,
@@ -172,9 +174,9 @@ def insert_transaction(
 ) -> int:
     values = _values(tx, account_id, source, import_id, origin)
     if category_id is not None:
-        values["category_id"], values["category_source"] = category_id, "manual"
+        values |= {"category_id": category_id, "category_source": "manual", "confirmed_at": now_iso()}
     elif categorizer is not None:
-        values["category_id"], values["category_source"] = categorizer.categorize(values)
+        values |= categorizer.categorize(values).columns()
     placeholders = ", ".join(f":{c}" for c in _COLUMNS)
     return conn.execute(
         f"INSERT INTO transactions({', '.join(_COLUMNS)}) VALUES ({placeholders})", values
@@ -258,7 +260,8 @@ def _withdraw_number(conn: sqlite3.Connection, import_id: int) -> None:
 
 
 # Diese Angaben ersetzt eine Bankbuchung, wenn sie zu einem von Hand erfassten Umsatz gehört.
-_KEPT_ON_MERGE = ("account_id", "category_id", "category_source", "created_at")
+_KEPT_ON_MERGE = ("account_id", "category_id", "category_source", "category_reason", "review", "auto_signal", "auto_category_id",
+                  "confirmed_at", "created_at")
 _MERGED = tuple(c for c in _COLUMNS if c not in _KEPT_ON_MERGE)
 
 
@@ -322,7 +325,7 @@ def undo_import(conn: sqlite3.Connection, import_id: int) -> UndoResult:
     _withdraw_number(conn, import_id)
     conn.execute("DELETE FROM imports WHERE id = ?", (import_id,))
     release_orphans(conn)
-    enrich.everything(conn)
+    enrich.rules_changed(conn)
     return UndoResult(deleted=deleted, restored=restored)
 
 

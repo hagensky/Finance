@@ -37,7 +37,7 @@ export function Transactions({ params }) {
   const setCategory = async (tx, id) => {
     try {
       const result = await api(`/transactions/${tx.id}/category`, { method: "PUT", body: { category_id: id } });
-      setOpen((current) => (current?.id === tx.id ? { ...current, category_id: id } : current));
+      setOpen((current) => (current?.id === tx.id ? { ...current, category_id: id, category_source: id ? "manual" : null, category_reason: "", review: 0 } : current));
       await refresh();
       const name = categories.find((c) => c.id === id)?.name;
       if (result.similar) {
@@ -51,7 +51,7 @@ export function Transactions({ params }) {
             },
           },
         });
-      }
+      } else if (result.changed) toast(`„${txName(tx)}“ steht jetzt unter ${name}. ${count(result.changed, "offener Umsatz ist", "offene Umsätze sind")} damit auch geklärt.`);
     } catch (e) { toast(e.message, { kind: "error" }); }
   };
   const choose = async (event, tx) => {
@@ -79,6 +79,7 @@ export function Transactions({ params }) {
   const active = keys.some((k) => params[k]) || params.period;
 
   return html`<${PageHead} title="Umsätze">
+      <a class="button" href=${link("pruefen")}>Zuordnung prüfen</a>
       <a class="button" href=${`api/transactions/export.csv${filter ? query({ ...filter, sort }) : ""}`} download>Als CSV exportieren</a>
       <button class="primary" disabled=${!accounts.length} onClick=${() => setAdding(true)}><${Icon} name="plus" />Umsatz erfassen</button>
     <//>
@@ -88,7 +89,7 @@ export function Transactions({ params }) {
     </div>
     <div class="filters" style="margin-top:-8px">
       <${AccountFilter} value=${params.accounts || ""} onChange=${(v) => set({ accounts: v })} />
-      <${CategorySelect} aria-label="Kategorie" value=${params.category || ""} onChange=${(v) => set({ category: v, direct: "" })} empty="Alle Kategorien" extra=${html`<option value="none">Ohne Kategorie</option>`} />
+      <${CategorySelect} aria-label="Kategorie" value=${params.category || ""} onChange=${(v) => set({ category: v, direct: "" })} empty="Alle Kategorien" extra=${html`<option value="none">Ohne Kategorie</option><option value="review">Zu prüfen</option>`} />
       <select aria-label="Art" value=${params.kind || ""} onChange=${(e) => set({ kind: e.target.value })}>
         <option value="">Alle Arten</option><option value="income">Einnahmen</option><option value="expense">Ausgaben</option><option value="transfer">Umbuchungen</option></select>
       ${(tags.length > 0 || params.tag) && html`<select aria-label="Schlagwort" value=${params.tag || ""} onChange=${(e) => set({ tag: e.target.value })}>
@@ -127,6 +128,7 @@ export function Transactions({ params }) {
             <div class="tx-purpose" title=${[t.merchant_items, t.purpose].filter(Boolean).join("\n")}>${[t.merchant_items, t.merchant && `über ${t.counterparty}`, !t.merchant && !t.merchant_items && t.purpose, t.note && `Notiz: ${t.note}`].filter(Boolean).join(" · ")}</div></td>
           <td>${t.splits.length ? html`<button class="chip" onClick=${() => setOpen(t)}><span>Aufgeteilt (${t.splits.length})</span></button>`
             : html`<button class=${`chip ${t.category_id ? "" : "none"}`} title=${t.parent_name ? `${t.parent_name} › ${t.category_name}` : null} onClick=${(e) => choose(e, t)}><span>${t.category_name || "Zuordnen"}</span></button>`}
+            ${t.review === 1 && html` <span class="tag warning" title=${t.category_id ? `Vorläufig. ${t.category_reason}` : "Noch keine passende Kategorie gefunden"}>zu prüfen</span>`}
             ${t.peer_account_name && html`<div class="tx-purpose">${t.amount_cents < 0 ? "an" : "von"} ${t.peer_account_name}</div>`}</td>
           <td class="col-account muted">${t.account_name}</td>
           <td class=${`num ${t.amount_cents > 0 ? "positive" : ""}`}>${signed(t.amount_cents)}</td></tr>`)}</tbody>
@@ -296,7 +298,8 @@ function Detail({ tx, onClose, refresh, setCategory }) {
       <${Field} label="Datum"><input type="date" required ...${field("booking_date")} /><//>
       <${Field} label="Empfänger"><input maxlength="200" ...${field("counterparty")} /><//>
       <${Field} label="Verwendungszweck" class="full"><input ...${field("purpose")} /><//></div>`}
-    ${!splitting ? html`<${Field} label="Kategorie"><${CategorySelect} value=${tx.category_id} onChange=${(v) => setCategory(tx, v ? Number(v) : null)} /><//>
+    ${!splitting ? html`<${Field} label="Kategorie"><${CategorySelect} value=${tx.category_id} onChange=${(v) => setCategory(tx, v ? Number(v) : null)} />
+        <${Origin} tx=${tx} confirm=${() => setCategory(tx, tx.category_id)} /><//>
       <div><button type="button" class="small" onClick=${startSplit}>Auf mehrere Kategorien aufteilen</button></div>`
     : html`<div class="stack" style="gap:8px"><div class="row spread"><h3>Aufteilung</h3><button type="button" class="quiet small" onClick=${() => setParts([])}>Aufteilung entfernen</button></div>
       ${parts.map((part, i) => html`<div key=${i}><div class="row" style="flex-wrap:nowrap">
@@ -314,6 +317,15 @@ function Detail({ tx, onClose, refresh, setCategory }) {
     <${Field} label="Notiz"><textarea ...${field("note")}></textarea><//>
     <${Check} label="Nicht auswerten" hint="Zählt weiter für den Kontostand, aber nicht für Einnahmen, Ausgaben und Forecast." ...${check("excluded")} />
     <${FormError} error=${error} /><//>`;
+}
+
+const ORIGIN = { manual: "Von dir zugeordnet", rule: "Deine Regel", learned: "Gelernt aus deinen Zuordnungen", keyword: "Bekanntes Stichwort", transfer: "Als Umbuchung zwischen deinen Konten erkannt" };
+
+/** Woher die Kategorie kommt. Eine vorläufige lässt sich hier gleich bestätigen. */
+function Origin({ tx, confirm }) {
+  const reason = tx.category_reason || ORIGIN[tx.category_source];
+  if (tx.review === 1) return html`<span class="hint">${tx.category_id ? html`<strong>Vorläufig.</strong> ${reason}. <button type="button" class="link" onClick=${confirm}>Stimmt so</button>` : "Hierfür hat Finanzen keinen brauchbaren Vorschlag."}</span>`;
+  return reason && html`<span class="hint">${tx.category_source === "manual" ? reason : `Automatisch zugeordnet. ${reason}`}</span>`;
 }
 
 const PROVIDER_NAMES = { paypal: "PayPal", amazon: "Amazon" };

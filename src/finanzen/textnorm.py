@@ -29,6 +29,11 @@ def counterparty_key(name: str) -> str:
     return " ".join((meaningful or tokens)[:3])
 
 
+def words(text: str) -> list[str]:
+    """Aussagekräftige Wörter: ohne Nummern, einzelne Buchstaben und Rechtsformen."""
+    return [t for t in normalize(text).split() if len(t) > 1 and t not in _NOISE and not any(c.isdigit() for c in t)]
+
+
 def token_similarity(a: str, b: str) -> float:
     """Anteil gemeinsamer Wörter, bezogen auf den kürzeren Text (0…1)."""
     ta, tb = set(normalize(a).split()), set(normalize(b).split())

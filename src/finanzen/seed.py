@@ -178,6 +178,9 @@ INCOME_ONLY = {"salary", "benefits", "tax_refund", "capital_income"}
 # Hier sagt der Verwendungszweck mehr als der Empfänger ("Muster Versicherung AG" – "Kfz-Versicherung").
 PURPOSE_FIRST = {"rent", "insurance_car", "insurance_health", "insurance_life"}
 
+# Bei allem anderen ist ein Stichwort, das nur im Verwendungszweck steht, bloß ein Vorschlag. Diese hier sind eindeutig.
+PURPOSE_RELIABLE = {"cash", "bank_fees"}
+
 
 def seed_categories(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT 1 FROM categories LIMIT 1").fetchone():

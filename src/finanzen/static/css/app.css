@@ -311,6 +311,13 @@ tr.selected td { background: var(--accent-soft); }
 .receipt img, .receipt-icon { width: 36px; height: 36px; flex: none; border: 1px solid var(--border); border-radius: 6px; object-fit: cover; background: var(--surface); }
 .receipt-icon { display: grid; place-items: center; color: var(--text-secondary); }
 
+.question { display: grid; gap: 14px; }
+.question > .card-head { margin: 0; }
+.answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.answer { justify-content: flex-start; align-items: flex-start; text-align: left; white-space: normal; padding: 10px 12px; min-height: 58px; }
+.answer:hover:not(:disabled) { border-color: var(--series-1); }
+kbd { font: 600 12px/20px inherit; font-family: inherit; min-width: 22px; text-align: center; border: 1px solid var(--border-strong); border-radius: 5px; color: var(--text-secondary); background: var(--sunken); flex: none; padding: 0 5px; }
+
 /* --- Dialoge ------------------------------------------------------------------------------------- */
 dialog { border: 1px solid var(--border-strong); border-radius: 13px; padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3); overflow: hidden; }
 dialog.wide { width: min(900px, calc(100vw - 32px)); }

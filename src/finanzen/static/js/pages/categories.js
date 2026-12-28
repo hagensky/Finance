@@ -17,7 +17,8 @@ export function Categories() {
   const line = (c, child) => html`<tr key=${c.id}><td style=${child ? "padding-left:30px" : "font-weight:600"}>${c.name}</td>
     <td class="num">${c.transaction_count > 0 && html`<a href=${link("umsaetze", { category: c.id, period: "all" })}>${c.transaction_count}</a>`}</td>
     <td class="actions-cell"><button class="quiet small" onClick=${() => setDialog(["category", c])}>Bearbeiten</button></td></tr>`;
-  return html`<${PageHead} title="Kategorien & Regeln" text="Deine Regeln gehen vor. Ohne passende Regel lernt die Anwendung aus deinen Zuordnungen und nutzt zuletzt eine Liste bekannter Händler.">
+  return html`<${PageHead} title="Kategorien & Regeln" text="Deine Regeln gehen vor. Ohne passende Regel lernt die Anwendung aus deinen Zuordnungen und nutzt zuletzt eine Liste bekannter Händler. Bei Zweifeln fragt sie nach.">
+      <a class="button" href=${link("pruefen")}>Zuordnung prüfen</a>
       <button onClick=${run}>Umsätze neu zuordnen</button><//>
     <div class="grid">
       <section class="card span-5"><header class="card-head"><${Segmented} label="Art" value=${kind} onChange=${setKind} options=${[["expense", "Ausgaben"], ["income", "Einnahmen"], ["transfer", "Umbuchungen"]]} />

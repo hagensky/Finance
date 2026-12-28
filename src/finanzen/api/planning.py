@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..services import forecast as forecast_service
-from ..services import recurring, reports
+from ..services import recurring, reports, review
 from .accounts import account_overview
 from .deps import Accounts, Db, require, update_row
 
@@ -81,7 +81,7 @@ def dashboard(conn: Db) -> dict:
          for c in contracts for day in recurring.upcoming(c, today, horizon)),
         key=lambda u: (u["date"], u["amount_cents"]))
     uncategorized = conn.execute(
-        "SELECT COUNT(*) FROM transactions t WHERE category_id IS NULL AND excluded = 0 "
+        "SELECT COUNT(*) FROM transactions t WHERE category_id IS NULL AND excluded = 0 AND review <> 1 "
         "AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)").fetchone()[0]
     recent = (today - timedelta(days=60)).isoformat()
     return {
@@ -92,6 +92,7 @@ def dashboard(conn: Db) -> dict:
         "upcoming": upcoming,
         "budgets": reports.budget_status(conn, today),
         "uncategorized_count": uncategorized,
+        "review": review.open_count(conn),
         "suggested_count": sum(c["status"] == "suggested" for c in contracts),
         "price_changes": [
             {"name": c["name"], "recurring_id": c["id"], **c["price_change"]} for c in contracts

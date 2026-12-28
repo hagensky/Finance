@@ -1,0 +1,119 @@
+import { api } from "../api.js";
+import { Icon, Notice, PageHead, Segmented, Spinner, pickCategory, toast, useStore } from "../components.js";
+import { count, dateDe, html, link, percent, signed, useApi, useEffect, useRef, useState } from "../util.js";
+
+/** Eine Frage nach der anderen: nur bei Umsätzen, deren Kategorie die Anwendung nicht sicher bestimmen kann. */
+export function Review() {
+  const { reload: reloadStore } = useStore();
+  const { data, error, loading, reload } = useApi("/review");
+  const [later, setLater] = useState({}); // auf „Später“ gelegt: Nummer des Umsatzes → wievieltes Mal
+  const [busy, setBusy] = useState(false);
+  const act = async (path, body, message) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await api(path, { body: body ?? {} });
+      await Promise.all([reload(), reloadStore()]);
+      message?.(result);
+    } catch (e) { toast(e.message, { kind: "error" }); } finally { setBusy(false); }
+  };
+  const undo = () => act("/review/undo", {}, () => toast("Letzte Antwort zurückgenommen."));
+  const turn = (q) => later[q.ids[0]] || 0;
+  if (error) return html`<${Notice} kind="error">${error}<//>`;
+  if (!data) return html`<${Spinner} />`;
+  const queue = [...data.questions].sort((a, b) => turn(a) - turn(b));
+  const [question] = queue;
+  const answer = (category, mode) => act("/review/answer", { ids: question.ids, category_id: category.id, mode }, ({ also_cleared: more }) =>
+    toast(`„${question.name || "Umsatz"}“ steht jetzt unter ${category.name}.${more ? ` ${count(more, "weiterer Umsatz ist", "weitere Umsätze sind")} damit auch geklärt.` : ""}`, { action: { label: "Rückgängig", run: undo } }));
+  const older = (active) => act("/review/older", { active }, ({ found }) => active && !found && toast("Bei den älteren Umsätzen gibt es nichts, woran Finanzen zweifelt."));
+  const total = data.new_count + data.older_count;
+  return html`<${PageHead} title="Zuordnung prüfen" text="Was eindeutig ist, ordnet Finanzen selbst zu. Hier steht nur, was zweifelhaft ist. Aus jeder Antwort lernt die Anwendung.">
+      ${data.undo && html`<button onClick=${undo} disabled=${busy}>Letzte Antwort zurücknehmen</button>`}
+      ${data.older_count > 0 && html`<button onClick=${() => older(false)} disabled=${busy}>Ältere wieder ausblenden</button>`}<//>
+    ${question ? html`<div aria-busy=${busy || loading}><p class="muted" aria-live="polite">Noch ${count(total, "Frage", "Fragen")}${question.older ? " zu älteren Umsätzen" : ""}</p></div>
+        <${Question} key=${question.ids[0]} question=${question} answer=${answer} busy=${busy} last=${queue.length === 1}
+          onLater=${() => setLater({ ...later, [question.ids[0]]: Math.max(0, ...Object.values(later)) + 1 })} onUndo=${data.undo ? undo : null} />`
+    : html`<section class="card"><p class="empty">Nichts zu prüfen, alle neuen Umsätze sind zugeordnet.</p></section>`}
+    ${!data.older_count && html`<section class="card demo-offer"><div><h2>Ältere Umsätze durchgehen</h2>
+      <p class="muted">Freiwillig: Finanzen sucht frühere automatische Zuordnungen heraus, bei denen es heute zweifelt oder anders entscheiden würde. Geändert wird nur, was du beantwortest.</p></div>
+      <button onClick=${() => older(true)} disabled=${busy}>Ältere Umsätze prüfen</button></section>`}
+    <${Learned} key=${`${data.statistics.assigned}-${data.statistics.changed}-${total}`} onChange=${reload} />`;
+}
+
+const HOW = { always: "Immer so", learn: "Je nach Umsatz", once: "Nur diese Umsätze", ask: "Jedes Mal fragen" };
+const EFFECT = {
+  always: "Künftige Umsätze dieses Empfängers bekommen dieselbe Kategorie, ohne zu fragen.",
+  learn: "Finanzen achtet auf Zweck und Betrag und fragt nach, solange es nicht eindeutig ist.",
+  once: "Gilt nur für das, was hier steht. Die Anwendung lernt nichts daraus.",
+  ask: "Finanzen schlägt künftig etwas vor, wartet aber bei jedem Umsatz auf deine Bestätigung.",
+};
+
+function Question({ question, answer, onLater, onUndo, busy, last }) {
+  const [mode, setMode] = useState(question.each_time ? "ask" : question.varied ? "learn" : "always");
+  const { categories } = useStore();
+  const other = useRef(null);
+  const choose = async () => {
+    const id = await pickCategory(other.current, null, question.incoming ? "income" : "expense");
+    const category = categories.find((c) => c.id === id);
+    if (category) answer(category, mode);
+  };
+  // Tasten wirken nur, wenn gerade nichts anderes die Eingabe hat.
+  useEffect(() => {
+    const keys = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || busy || document.querySelector("dialog[open], .picker") || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      const hit = question.suggestions[Number(e.key) - 1];
+      const run = hit ? () => answer(hit, mode) : { a: choose, s: !last && onLater, z: onUndo }[e.key.toLowerCase()];
+      if (run) { e.preventDefault(); run(); }
+    };
+    addEventListener("keydown", keys);
+    return () => removeEventListener("keydown", keys);
+  });
+  const many = question.ids.length > 1;
+  const modes = [...(question.varied || question.each_time ? ["learn"] : []), "always", "once", ...(question.repeatable ? ["ask"] : [])];
+  return html`<section class="card question" aria-labelledby="frage">
+    <header class="card-head"><div><h2 id="frage">${question.name || question.examples[0].purpose || "Ohne Namen"}</h2>
+        <p>${many ? `${count(question.ids.length, "Umsatz", "Umsätze")} von ${dateDe(question.first_date)} bis ${dateDe(question.last_date)}` : dateDe(question.last_date)}</p></div>
+      <strong class=${`stat-value ${question.incoming ? "positive" : ""}`}>${signed(question.total_cents)}</strong></header>
+    <ul class="simple-list">${question.examples.map((t) => html`<li key=${t.id}><time>${dateDe(t.booking_date)}</time>
+      <span class="grow" title=${t.purpose}>${t.merchant_items || t.purpose || "Ohne Verwendungszweck"}<span class="muted"> · ${t.account_name}</span></span><span class="num">${signed(t.amount_cents)}</span></li>`)}</ul>
+    ${question.ids.length > question.examples.length && html`<p class="hint">und ${question.ids.length - question.examples.length} weitere</p>`}
+    <h3>Wohin gehört das?</h3>
+    <div class="answers">
+      ${question.suggestions.map((s, i) => html`<button key=${s.id} class="answer" disabled=${busy} onClick=${() => answer(s, mode)}>
+        <kbd>${i + 1}</kbd><span><strong>${s.name}</strong>${s.parent_name && html`<span class="muted"> · ${s.parent_name}</span>`}<span class="hint">${s.reason}</span></span></button>`)}
+      <button class="answer" ref=${other} disabled=${busy} onClick=${choose}><kbd>A</kbd><span><strong>${question.suggestions.length ? "Andere Kategorie" : "Kategorie wählen"}</strong><span class="hint">Aus allen Kategorien aussuchen</span></span></button>
+    </div>
+    <div class="row spread"><div class="stack" style="gap:4px"><span class="field-label" id="vorgehen">Und beim nächsten Mal?</span>
+        <${Segmented} label="Und beim nächsten Mal?" value=${mode} onChange=${setMode} options=${modes.map((m) => [m, m === "once" && !many ? "Nur dieser Umsatz" : HOW[m]])} />
+        <span class="hint">${EFFECT[mode]}</span></div>
+      ${!last && html`<button class="quiet" disabled=${busy} onClick=${onLater}><kbd>S</kbd>Später</button>`}</div>
+  </section>`;
+}
+
+const SHOWN = 12;
+
+/** Was die Anwendung aus den Zuordnungen des Benutzers weiß, einzeln änderbar. */
+function Learned({ onChange }) {
+  const { data, error, reload } = useApi("/learned");
+  const [text, setText] = useState("");
+  const [all, setAll] = useState(false);
+  if (error) return html`<${Notice} kind="error">${error}<//>`;
+  if (!data) return html`<${Spinner} />`;
+  const { entries, statistics: s } = data;
+  const act = (promise, message) => promise.then(() => { toast(message); return Promise.all([reload(), onChange()]); }, (e) => toast(e.message, { kind: "error" }));
+  const key = ({ payee_key, incoming }) => ({ payee_key, incoming });
+  const found = entries.filter((e) => `${e.name} ${e.categories.map((c) => c.name).join(" ")}`.toLowerCase().includes(text.trim().toLowerCase()));
+  const shown = all || text ? found : found.slice(0, SHOWN);
+  return html`<section class="card"><header class="card-head"><div><h2>Was Finanzen gelernt hat</h2>
+      <p>${s.assigned ? `Von ${count(s.assigned, "sicher zugeordneten Umsatz", "sicher zugeordneten Umsätzen")} hast du ${s.changed} geändert (${percent(1 - s.changed / s.assigned, 1)} richtig).` : "Sobald Finanzen Umsätze ohne Rückfrage zuordnet, steht hier, wie oft es richtig lag."}</p></div>
+      ${entries.length > SHOWN && html`<input type="search" style="width:220px" placeholder="Empfänger oder Kategorie" aria-label="Gelerntes durchsuchen" value=${text} onInput=${(e) => setText(e.target.value)} />`}</header>
+    ${!entries.length ? html`<p class="empty">Noch nichts. Ordne einen Umsatz zu, dann merkt sich Finanzen den Empfänger.</p>` : html`<div class="table-scroll"><table>
+      <thead><tr><th>Empfänger oder Auftraggeber</th><th>Kategorie</th><th class="num">Zuordnungen</th><th>Vorgehen</th><th></th></tr></thead>
+      <tbody>${shown.map((e) => html`<tr key=${`${e.payee_key}${e.incoming}`}><td><a href=${link("umsaetze", { payee: e.payee_key, period: "all" })}>${e.name}</a>${e.incoming && html` <span class="tag">Eingang</span>`}</td>
+        <td>${e.categories.map((c) => c.name).join(", ") || "–"}</td><td class="num">${e.count}</td>
+        <td><select aria-label=${`Vorgehen bei ${e.name}`} value=${e.mode} onChange=${(ev) => act(api("/learned", { method: "PUT", body: { ...key(e), mode: ev.target.value } }), "Gespeichert.")}>
+          <option value="learn">Nach Erfahrung</option><option value="always" disabled=${!e.categories.length}>Immer ${e.categories[0]?.name || "so"}</option><option value="ask">Jedes Mal fragen</option></select></td>
+        <td class="actions-cell"><button class="quiet small" title="Die Zuordnungen selbst bleiben" onClick=${() => act(api("/learned/forget", { body: key(e) }), `„${e.name}“ vergessen. Deine bisherigen Zuordnungen bleiben.`)}>Vergessen</button></td></tr>`)}</tbody></table></div>
+      ${!shown.length && html`<p class="empty">Nichts gefunden.</p>`}
+      ${found.length > shown.length && html`<div style="margin-top:10px"><button class="small" onClick=${() => setAll(true)}>Alle ${found.length} anzeigen</button></div>`}`}</section>`;
+}

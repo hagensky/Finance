@@ -8,7 +8,7 @@ from datetime import date
 from sqlcipher3 import dbapi2 as sqlite3
 
 from ..textnorm import normalize
-from .categorize import recategorize
+from .categorize import CLEARED, recategorize
 
 MAX_DAYS = 5
 _HINTS = (
@@ -82,7 +82,7 @@ def link_transfers(conn: sqlite3.Connection) -> int:
             conn.execute("UPDATE transactions SET transfer_peer_id = ? WHERE id = ?", (peer["id"], tx["id"]))
             if tx["category_source"] not in ("manual", "rule"):
                 conn.execute(
-                    "UPDATE transactions SET category_id = ?, category_source = 'transfer' WHERE id = ?",
+                    f"UPDATE transactions SET category_id = ?, category_source = 'transfer', {CLEARED} WHERE id = ?",
                     (category, tx["id"]),
                 )
         found += 1
@@ -100,7 +100,7 @@ def link_transfers(conn: sqlite3.Connection) -> int:
         if to_own_account or card_side or card_debit:
             category = settlement_id if (card_side or card_debit) and settlement_id else transfer_id
             conn.execute(
-                "UPDATE transactions SET category_id = ?, category_source = 'transfer' WHERE id = ?",
+                f"UPDATE transactions SET category_id = ?, category_source = 'transfer', {CLEARED} WHERE id = ?",
                 (category, tx["id"]),
             )
             found += 1

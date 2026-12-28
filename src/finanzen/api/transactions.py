@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 
 from .. import db
 from ..importers.base import RawTransaction
-from ..services import enrich, marks, orders, receipts
-from ..services.categorize import KEY, Categorizer, recategorize
+from ..services import enrich, marks, orders, receipts, review
+from ..services.categorize import Categorizer, reconsider
 from ..services.ingest import insert_transaction
 from ..services.transfers import release_orphans
 from ..textnorm import counterparty_key
@@ -112,6 +112,8 @@ class Filters:
                 word.casefold())
         if category == "none":
             add("t.category_id IS NULL AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)")
+        elif category == "review":
+            add("t.review = 1")
         elif category:
             try:
                 category_id = int(category)
@@ -173,7 +175,7 @@ def _with_details(conn, items: list[dict]) -> list[dict]:
     attached = receipts.by_transaction(conn, by_id)
     for item in items:
         item["splits"], item["tags"], item["receipts"] = [], [], attached[item["id"]]
-        for internal in ("fingerprint", "merged_original"):
+        for internal in ("fingerprint", "merged_original", "auto_signal", "auto_category_id", "confirmed_at", "learn"):
             item.pop(internal, None)
     if by_id:
         for split in conn.execute(
@@ -267,44 +269,24 @@ def update_transaction(transaction_id: int, body: TransactionPatch, conn: Db) ->
     return {"ok": True}
 
 
-def _set_category(conn, ids: list[int], category_id: int | None) -> None:
-    """Kategorie von Hand setzen. Verlässt ein Umsatz die Umbuchungen, wird auch die Gegenbuchung gelöst."""
-    kind = require(conn, "categories", category_id, "Kategorie")["kind"] if category_id is not None else None
-    chosen = ",".join("?" * len(ids))
-    if kind != "transfer":
-        peers = [r[0] for r in conn.execute(
-            f"SELECT transfer_peer_id FROM transactions WHERE id IN ({chosen}) AND transfer_peer_id IS NOT NULL", ids)]
-        conn.execute(f"UPDATE transactions SET transfer_peer_id = NULL WHERE id IN ({chosen})", ids)
-        for peer in peers:
-            conn.execute(
-                "UPDATE transactions SET transfer_peer_id = NULL, "
-                "category_id = CASE WHEN category_source = 'transfer' THEN NULL ELSE category_id END, "
-                "category_source = CASE WHEN category_source = 'transfer' THEN NULL ELSE category_source END WHERE id = ?",
-                (peer,))
-        recategorize(conn, peers)
-    conn.execute(f"DELETE FROM transaction_splits WHERE transaction_id IN ({chosen})", ids)
-    source = "manual" if category_id is not None else None
-    conn.execute(f"UPDATE transactions SET category_id = ?, category_source = ?, split_by_hand = 0 WHERE id IN ({chosen})",
-                 (category_id, source, *ids))
-
-
 @router.put("/{transaction_id}/category")
 def set_category(transaction_id: int, body: CategoryIn, conn: Db) -> dict:
-    current = require(conn, "transactions", transaction_id, "Umsatz")
-    _set_category(conn, [transaction_id], body.category_id)
-    similar = []
-    key = current["merchant_key"] or current["counterparty_key"]
-    if key and body.category_id is not None:
-        similar = [r["id"] for r in conn.execute(
-            f"""SELECT id FROM transactions WHERE {KEY} = ? AND (amount_cents > 0) = ? AND id <> ?
-                   AND COALESCE(category_source, '') NOT IN ('manual', 'transfer') AND COALESCE(category_id, 0) <> ?""",
-            (key, current["amount_cents"] > 0, transaction_id, body.category_id))]
+    require(conn, "transactions", transaction_id, "Umsatz")
+    cleared = _set_category(conn, [transaction_id], body.category_id)
+    similar = review.similar(conn, transaction_id)
     if body.apply_similar and similar:
-        conn.executemany("UPDATE transactions SET category_id = ?, category_source = 'learned' WHERE id = ?",
-                         [(body.category_id, i) for i in similar])
+        review.copy_to_similar(conn, transaction_id, similar)
         orders.split_mixed(conn, similar)
         return {"ok": True, "similar": 0, "changed": len(similar)}
-    return {"ok": True, "similar": len(similar), "changed": 0}
+    return {"ok": True, "similar": len(similar), "changed": cleared}
+
+
+def _set_category(conn, ids: list[int], category_id: int | None) -> int:
+    """Kategorie von Hand setzen. Liefert, wie viele offene Rückfragen sich dadurch von selbst geklärt haben."""
+    if category_id is not None:
+        require(conn, "categories", category_id, "Kategorie")
+    review.assign(conn, ids, category_id)
+    return len(reconsider(conn)) if category_id is not None else 0
 
 
 @router.post("/bulk")
@@ -366,7 +348,7 @@ def set_splits(transaction_id: int, body: list[SplitIn], conn: Db) -> dict:
     conn.executemany(
         "INSERT INTO transaction_splits(transaction_id, category_id, amount_cents, note) VALUES (?, ?, ?, ?)",
         [(transaction_id, s.category_id, s.amount_cents, s.note) for s in body])
-    conn.execute("UPDATE transactions SET split_by_hand = 1 WHERE id = ?", (transaction_id,))
+    conn.execute("UPDATE transactions SET split_by_hand = 1, review = 0 WHERE id = ?", (transaction_id,))
     return {"ok": True}
 
 

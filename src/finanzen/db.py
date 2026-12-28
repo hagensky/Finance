@@ -517,6 +517,39 @@ MIGRATIONS: list[str] = [
             ('business_other', 'Sonstiges zur Selbständigkeit')) n
          WHERE p.slug = 'business';
     """,
+    # 10 – Aus Zuordnungen lernen und nur bei Zweifeln nachfragen. Vorhandene Zuordnungen bleiben, wie sie sind.
+    """
+    -- 1: zweifelhaft, die Kategorie gilt nur vorläufig. 2: ältere Zuordnung, die der Benutzer freiwillig durchgeht.
+    ALTER TABLE transactions ADD COLUMN review INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX idx_tx_review ON transactions(review) WHERE review <> 0;
+    ALTER TABLE transactions ADD COLUMN category_reason TEXT NOT NULL DEFAULT '';
+    -- Wonach und wie die Anwendung ohne Rückfrage entschieden hat. Weicht die Kategorie davon ab, wurde sie berichtigt.
+    ALTER TABLE transactions ADD COLUMN auto_signal TEXT;
+    ALTER TABLE transactions ADD COLUMN auto_category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL;
+    ALTER TABLE transactions ADD COLUMN confirmed_at TEXT;  -- wann der Benutzer die Kategorie gewählt hat
+    ALTER TABLE transactions ADD COLUMN learn INTEGER NOT NULL DEFAULT 1;  -- 0: gilt nur für diesen Umsatz
+
+    CREATE TABLE payee_choices (
+        payee_key   TEXT NOT NULL,
+        incoming    INTEGER NOT NULL,
+        name        TEXT NOT NULL,
+        mode        TEXT NOT NULL CHECK (mode IN ('always','ask')),
+        category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (payee_key, incoming),
+        CHECK ((mode = 'always') = (category_id IS NOT NULL))
+    ) WITHOUT ROWID;
+
+    -- Stand vor einer Antwort oder einer neu angelegten Kategorie, damit sich beides zurücknehmen lässt.
+    CREATE TABLE assignment_log (
+        id          INTEGER PRIMARY KEY,
+        kind        TEXT NOT NULL CHECK (kind IN ('answer','category')),
+        category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
+        changes     TEXT NOT NULL,  -- JSON
+        seen        INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL
+    );
+    """,
 ]
 
 

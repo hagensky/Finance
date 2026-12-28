@@ -21,9 +21,11 @@ from .services import (
     orders,
     receipts,
     recurring,
+    review,
     savings,
     seasonal,
 )
+from .services.categorize import reconsider
 from .services.schedule import add_months, month_end, month_start
 
 GIRO_IBAN = "DE02120300000000202051"  # Beispiel-IBAN aus der Bundesbank-Dokumentation
@@ -92,7 +94,7 @@ def _giro(today: date, rng: random.Random) -> list[RawTransaction]:
         if month.month == 9:
             add(_due(month, 8), -149.00, "Akademie Beispiel", "Online-Kurs Projektleitung", "Überweisung")
         if month.month == 2:
-            add(_due(month, 16), -119.00, "Fachverlag Beispiel", "Fachbuch Kundengewinnung Nebentätigkeit", "Überweisung")
+            add(_due(month, 16), -119.00, "Fachverlag Kompass", "Fachbuch Kundengewinnung Nebentätigkeit", "Überweisung")
         for shop, _, low, high in PAYPAL_SHOPS:
             if rng.random() < 0.3:
                 add(_due(month, rng.randint(4, 26)), -rng.uniform(low, high), "PayPal Europe S.a.r.l. et Cie S.C.A",
@@ -240,7 +242,7 @@ def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
                                                              (name, name))]
 
     presents = [r["id"] for r in conn.execute("SELECT id FROM transactions WHERE purpose IN ('Geschenk', 'Geschenke')")]
-    conn.executemany("UPDATE transactions SET category_id = ?, category_source = 'manual' WHERE id = ?", [(gifts, i) for i in presents])
+    review.assign(conn, presents, gifts)
     marks.add_tags(conn, presents, ["Weihnachten"])
     marks.add_tags(conn, ids("Airbnb Lissabon", "TAP Air Portugal Hotel", "Restaurante Ribeira"), ["Urlaub Lissabon"])
     marks.add_tags(conn, ids("Zweirad Nordstern"), ["Fahrrad"])
@@ -249,10 +251,16 @@ def _mark(conn: sqlite3.Connection, gifts: int, today: date) -> None:
         conn.execute("UPDATE transactions SET note = 'Nur Arbeitskosten und Anfahrt' WHERE id = ?", (tx_id,))
     for tx_id in ids("Akademie Beispiel"):
         marks.set_tax(conn, tx_id, "work", None)
-    for name, slug, tax_type in (("Malerbetrieb Muster", "rental_repairs", "rental"), ("Fachverlag Beispiel", "business_education", "business")):
+    # Was der Benutzer schon beantwortet hat. Der Rest steht auf „Zuordnung prüfen“.
+    for name, slug in (("Musterbank Autofinanz", "loan"), ("Beispiel Broker", "saving"), ("Tierheim Musterstadt e. V.", "donations"),
+                       ("Akademie Beispiel", "education"), ("Malerbetrieb Muster", "rental_repairs"),
+                       ("Fachverlag Kompass", "business_education"), ("Lesewelt Buchhandel", "education"),
+                       ("Lieferdienst Pronto", "restaurants"), ("Spielekiste Online", "hobby")):
+        category = conn.execute("SELECT id FROM categories WHERE slug = ?", (slug,)).fetchone()[0]
+        review.assign(conn, ids(name), category)
+    reconsider(conn)
+    for name, tax_type in (("Malerbetrieb Muster", "rental"), ("Fachverlag Kompass", "business")):
         for tx_id in ids(name):
-            conn.execute("UPDATE transactions SET category_id = (SELECT id FROM categories WHERE slug = ?), category_source = 'manual' WHERE id = ?",
-                         (slug, tx_id))
             marks.set_tax(conn, tx_id, tax_type, None)
     for tx_id in ids("Akademie Beispiel", "Sanitär Beispiel GmbH"):
         tx = conn.execute("SELECT counterparty, booking_date, amount_cents FROM transactions WHERE id = ?", (tx_id,)).fetchone()
