@@ -9,12 +9,12 @@ from collections.abc import Callable
 from sqlcipher3 import dbapi2 as sqlite3
 
 from ..db import now_iso
+from ..textnorm import counterparty_key, full_key
 from .categorize import Categorizer, recategorize, reconsider
-from .learning import payee_of, signature
+from .learning import Payee, payee_of, signature
 
 # Wie eine Antwort weiterwirkt: "learn" fließt in die Erfahrung ein, ohne etwas festzulegen.
 ALWAYS, ONCE, ASK, LEARN = "always", "once", "ask", "learn"
-_NAMES = 5  # so viele Umsätze zeigt eine Frage höchstens
 _KEPT_ANSWERS = 30
 _STATE = ("category_id", "category_source", "category_reason", "review", "auto_signal", "auto_category_id", "confirmed_at", "learn")
 _OPEN = """SELECT t.*, a.name AS account_name FROM transactions t JOIN accounts a ON a.id = t.account_id
@@ -63,12 +63,12 @@ def _drop_contradicted(conn: sqlite3.Connection, ids: list[int], category_id: in
 
 
 def similar(conn: sqlite3.Connection, tx_id: int) -> list[int]:
-    """Weitere Umsätze desselben Empfängers oder seiner Filialen, für die eine neue Zuordnung ebenfalls gelten könnte."""
+    """Weitere Umsätze desselben Empfängers mit demselben Zweck oder seiner Filialen, für die eine neue Zuordnung ebenfalls gelten könnte."""
     tx = dict(conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone())
     payee = payee_of(tx)
     if not payee.key or tx["category_id"] is None:
         return []
-    first = payee.key.split()[0]
+    first, purpose = payee.key.split()[0], signature(tx, payee)
     categorizer = Categorizer(conn)
     result = []
     for row in conn.execute(
@@ -77,7 +77,8 @@ def similar(conn: sqlite3.Connection, tx_id: int) -> list[int]:
             (tx["amount_cents"] > 0, tx_id, tx["category_id"])):
         other = payee_of(dict(row))
         if other.key == payee.key and not payee.vague:
-            result.append(row["id"])
+            if signature(dict(row), other) == purpose:
+                result.append(row["id"])
         elif other.key.split()[:1] == [first]:
             decision = categorizer.by_experience(dict(row))
             if decision.signal == "branch" and decision.category_id == tx["category_id"]:
@@ -96,20 +97,25 @@ def copy_to_similar(conn: sqlite3.Connection, tx_id: int, others: list[int]) -> 
 
 
 def _groups(conn: sqlite3.Connection, ask: set[tuple[str, bool]]) -> list[list[dict]]:
-    """Offene Umsätze je Empfänger. Wo der Benutzer jedes Mal gefragt werden will, steht jeder Umsatz für sich."""
+    """Offene Umsätze, gebündelt nur bei demselben Empfänger und demselben Zweck: Auf eine Frage muss eine Kategorie passen.
+
+    Ist der Empfänger unbekannt oder will der Benutzer jedes Mal gefragt werden, steht jeder Umsatz für sich.
+    """
     groups: dict[tuple, list[dict]] = defaultdict(list)
+    effect: Counter[tuple] = Counter()  # Summe je Empfänger
     for row in conn.execute(_OPEN):
         tx = dict(row)
         payee, incoming = payee_of(tx), tx["amount_cents"] > 0
-        if not payee.key or (payee.key, incoming) in ask:
-            key = (tx["id"],)
-        elif payee.vague:  # Zahlungsdienst: nur gleiche Zwecke gehören zusammen
-            key = (payee.key, signature(tx), incoming, tx["review"])
-        else:
-            key = (payee.key, incoming, tx["review"])
-        groups[key].append(tx)
-    # Neue Umsätze zuerst, darin die mit der größten Wirkung.
-    return sorted(groups.values(), key=lambda g: (g[0]["review"], -sum(abs(t["amount_cents"]) for t in g), -g[0]["id"]))
+        purpose = signature(tx, payee)
+        if not payee.key or (payee.key, incoming) in ask or payee.vague and not purpose:
+            purpose = f"#{tx['id']}"
+        whose = (tx["review"], incoming, payee.key, purpose if payee.vague else "")
+        groups[whose, purpose].append(tx)
+        effect[whose] += abs(tx["amount_cents"])
+    # Neue Umsätze zuerst, darin die mit der größten Wirkung. Fragen zum selben Empfänger folgen aufeinander.
+    order = {key: (key[0][0], -effect[key[0]], key[0], -sum(abs(t["amount_cents"]) for t in group), -group[0]["id"])
+             for key, group in groups.items()}
+    return [groups[key] for key in sorted(groups, key=order.get)]
 
 
 def _asked_each_time(conn: sqlite3.Connection) -> set[tuple[str, bool]]:
@@ -129,19 +135,21 @@ def questions(conn: sqlite3.Connection, limit: int = 100, propose: Callable[[lis
     names = {r["id"]: dict(r) for r in conn.execute(
         "SELECT c.id, c.name, p.name AS parent_name FROM categories c LEFT JOIN categories p ON p.id = c.parent_id")}
     categorizer = Categorizer(conn)
+    waiting = Counter((payee_of(t).key, t["amount_cents"] > 0) for g in groups for t in g)
     items = []
     for group in groups[:limit]:
         newest = group[0]
         payee, incoming, older = payee_of(newest), newest["amount_cents"] > 0, newest["review"] == 2
+        purpose, varied, each_time = signature(newest, payee), categorizer.memory.varied(newest), (payee.key, incoming) in ask
         offers = {h.category_id: h.reason for h in categorizer.suggestions(newest)}
         if older and newest["category_id"]:
             offers = {newest["category_id"]: "Bisherige Zuordnung", **{c: r for c, r in offers.items() if c != newest["category_id"]}}
         items.append({
             "ids": [t["id"] for t in group], "name": payee.name, "incoming": incoming, "older": older,
             "total_cents": sum(t["amount_cents"] for t in group), "first_date": group[-1]["booking_date"], "last_date": newest["booking_date"],
-            "examples": [{k: t[k] for k in ("id", "booking_date", "amount_cents", "purpose", "merchant_items", "account_name")} for t in group[:_NAMES]],
-            "each_time": (payee.key, incoming) in ask, "varied": categorizer.memory.varied(newest),
-            "repeatable": bool(payee.key) and not payee.vague,
+            "transactions": [{k: t[k] for k in ("id", "booking_date", "amount_cents", "counterparty", "purpose", "merchant_items", "account_name")} for t in group],
+            "modes": _modes(payee, purpose, varied, each_time), "by_purpose": bool(purpose), "varied": varied, "each_time": each_time,
+            "others": 0 if payee.vague else waiting[payee.key, incoming] - len(group),
             "suggestions": [{**names[c], "reason": r} for c, r in list(offers.items())[:3]],
             "new_category": propose(group) if propose else None,
         })
@@ -152,6 +160,14 @@ def questions(conn: sqlite3.Connection, limit: int = 100, propose: Callable[[lis
         "statistics": statistics(conn),
         "undo": conn.execute("SELECT EXISTS (SELECT 1 FROM assignment_log WHERE kind = 'answer')").fetchone()[0] == 1,
     }
+
+
+def _modes(payee: Payee, purpose: str, varied: bool, each_time: bool) -> list[str]:
+    """Wie die Antwort weiterwirken kann, das Naheliegende zuerst."""
+    if payee.vague or not payee.key:
+        return [LEARN, ONCE] if purpose else [ONCE]
+    modes = [LEARN, ALWAYS, ONCE, ASK] if purpose or varied or each_time else [ALWAYS, ONCE, ASK]
+    return sorted(modes, key=lambda m: m != ASK) if each_time else modes
 
 
 def statistics(conn: sqlite3.Connection) -> dict:
@@ -222,7 +238,12 @@ def undo_answer(conn: sqlite3.Connection) -> dict | None:
         return None
     changes = json.loads(row["changes"])
     restore(conn, changes["transactions"])
-    conn.executemany("DELETE FROM payee_choices WHERE payee_key = ? AND incoming = ?", changes["payees"])
+    payees = {(key, incoming) for key, incoming in changes["payees"]}
+    if changes.get("short_keys"):  # Antwort aus einer früheren Version
+        payees = {(r["payee_key"], r["incoming"]) for r in conn.execute("SELECT payee_key, incoming FROM payee_choices")
+                  if (counterparty_key(r["payee_key"]), r["incoming"]) in payees}
+        changes["choices"] = [{**c, "payee_key": full_key(c["name"]) or c["payee_key"]} for c in changes["choices"]]
+    conn.executemany("DELETE FROM payee_choices WHERE payee_key = ? AND incoming = ?", payees)
     for choice in changes["choices"]:
         conn.execute("INSERT OR IGNORE INTO payee_choices(payee_key, incoming, name, mode, category_id, created_at) "
                      "SELECT :payee_key, :incoming, :name, :mode, :category_id, :created_at "

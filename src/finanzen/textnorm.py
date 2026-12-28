@@ -19,12 +19,17 @@ def normalize(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
-def counterparty_key(name: str) -> str:
-    """Stabiler Schlüssel für denselben Händler: 'REWE Markt GmbH-Zw//Bonn' und 'REWE Markt 0412' → 'rewe markt …'.
+def full_key(name: str) -> str:
+    """Der ganze Name ohne Filialnummern und Rechtsformen. Nur damit gelten zwei Umsätze als vom selben Empfänger."""
+    return " ".join(t for t in normalize(name).split() if t not in _NOISE and not any(c.isdigit() for c in t))
 
-    Es bleiben höchstens drei aussagekräftige Wörter; Filialnummern und Rechtsformen fallen weg.
+
+def counterparty_key(name: str) -> str:
+    """Grober Schlüssel für ähnliche Namen: 'REWE Markt GmbH-Zw//Bonn' und 'REWE Markt 0412' → 'rewe markt …'.
+
+    Es bleiben höchstens drei aussagekräftige Wörter. Verschiedene Empfänger können denselben haben ('H&M Bonn', 'C&A Bonn').
     """
-    tokens = [t for t in normalize(name).split() if t not in _NOISE and not any(c.isdigit() for c in t)]
+    tokens = full_key(name).split()
     meaningful = [t for t in tokens if len(t) > 1]
     return " ".join((meaningful or tokens)[:3])
 

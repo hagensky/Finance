@@ -34,7 +34,7 @@ class OlderIn(BaseModel):
 
 
 class PayeeIn(BaseModel):
-    payee_key: str = Field(min_length=1, max_length=200)
+    payee_key: str = Field(min_length=1, max_length=1000)
     incoming: bool
 
 

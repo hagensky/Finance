@@ -76,7 +76,7 @@ export function Transactions({ params }) {
   const items = data?.items || [];
   const sample = Math.max(0, items.findIndex((t) => t.category_id && !t.transfer_peer_id)); // zeigt der Rundgang
   const extraFilter = params.recurring_id ? `Vertrag: ${items[0]?.recurring_name || "…"}` : params.import_id ? "Nur aus einem Import"
-    : params.payee ? `Empfänger wie „${(items[0]?.counterparty_key === params.payee ? items[0].counterparty : items[0]?.merchant) || params.payee}“` : params.direct ? "Ohne Unterkategorien" : null;
+    : params.payee ? `Empfänger wie „${(items[0]?.counterparty_key && params.payee.startsWith(items[0].counterparty_key) ? items[0].counterparty : items[0]?.merchant) || params.payee}“` : params.direct ? "Ohne Unterkategorien" : null;
   const active = keys.some((k) => params[k]) || params.period;
 
   return html`<${PageHead} title="Umsätze">

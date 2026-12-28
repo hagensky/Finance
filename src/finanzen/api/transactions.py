@@ -138,7 +138,7 @@ class Filters:
         if import_id is not None:
             add("t.import_id = ?", import_id)
         if payee:
-            add("? IN (t.counterparty_key, t.merchant_key)", payee)
+            add("? IN (t.counterparty_key, t.merchant_key, full_key(t.counterparty), full_key(t.merchant))", payee)
         if tag is not None:
             add("t.id IN (SELECT transaction_id FROM current_tags WHERE tag_id = ?)", tag)
         if tax == "any":

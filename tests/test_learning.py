@@ -73,7 +73,7 @@ def test_sure_means_right_and_questions_become_fewer(conn, seed):
     account, before = make_account(conn), _Before()
     ids = {r["slug"]: r["id"] for r in conn.execute("SELECT id, slug FROM categories")}
     sure = right = total = wrong_now = wrong_before = 0
-    asked = []
+    per_month = []
     for batch in household.months(seed=seed):
         truth = dict(zip(book(conn, account, *(item for item, _ in batch)), (slug for _, slug in batch), strict=True))
         items = dict(zip(truth, (item for item, _ in batch), strict=True))
@@ -84,14 +84,15 @@ def test_sure_means_right_and_questions_become_fewer(conn, seed):
             right += decided == ids[slug]
             wrong_now += decided not in (None, ids[slug])
             wrong_before += before.guess(items[tx_id]) not in (None, slug)
-        asked.append(0)
+        per_month.append(0)
         while (questions := review.questions(conn)["questions"]):
             question = questions[0]
             answers = {truth[i] for i in question["ids"]}
+            assert len(answers) == 1  # Auf jede Frage gibt es genau eine Antwort.
             for slug in answers:
                 fitting = [i for i in question["ids"] if truth[i] == slug]
-                review.answer(conn, fitting, ids[slug], "always" if len(answers) == 1 and not question["varied"] else "learn")
-            asked[-1] += 1
+                review.answer(conn, fitting, ids[slug], question["modes"][0])
+            per_month[-1] += 1
         for tx_id, slug in truth.items():
             if row(conn, tx_id)["category_id"] != ids[slug]:
                 review.assign(conn, [tx_id], ids[slug])
@@ -102,7 +103,7 @@ def test_sure_means_right_and_questions_become_fewer(conn, seed):
     assert total >= 500 and sure >= 0.9 * total
     assert right / sure >= 0.95
     assert wrong_now < wrong_before / 2
-    assert sum(asked[-12:]) < sum(asked[:12]) / 2 and sum(asked[-6:]) <= 6
+    assert sum(per_month[-12:]) < sum(per_month[:12]) / 2 and sum(per_month[-6:]) <= 6
     statistics = review.statistics(conn)
     assert statistics["changed"] <= 0.05 * statistics["assigned"]
 
@@ -141,8 +142,7 @@ def test_doubtful_words_only_suggest(conn):
     assert state(conn, rental_car) == ("car", "keyword", 0)  # früher: Miete
     assert state(conn, flat) == ("rent", "keyword", 1)
     assert state(conn, nothing) == (None, None, 1)
-    asked = [q["name"] for q in review.questions(conn)["questions"]]
-    assert asked == ["Erika Beispiel", "Xylo"]  # größte Wirkung zuerst
+    assert [q["name"] for q in review.questions(conn)["questions"]] == ["Erika Beispiel", "Xylo"]  # größte Wirkung zuerst
 
 
 def test_words_with_two_meanings_ask(conn):
@@ -157,11 +157,10 @@ def test_varying_payee_asks_until_the_purpose_tells(conn):
     coffee, cable = book(conn, account, tx("2026-10-01", -12, "Weltmarkt", "Bestellung Kaffee"), tx("2026-10-02", -13, "Weltmarkt", "Bestellung Kabel"))
     confirm(conn, coffee, "groceries")
     confirm(conn, cable, "electronics")
-    [again] = book(conn, account, tx("2026-11-01", -12.50, "Weltmarkt", "Bestellung Kaffee"))
-    assert state(conn, again)[2] == 1 and review.questions(conn)["questions"][0]["varied"]
-    confirm(conn, again, "groceries")
-    [third] = book(conn, account, tx("2026-12-01", -12.80, "Weltmarkt", "Bestellung Kaffee"))
-    assert state(conn, third) == ("groceries", "learned", 0) and "Gleicher Zweck" in row(conn, third)["category_reason"]
+    known, unknown = book(conn, account, tx("2026-11-01", -12.50, "Weltmarkt", "Bestellung Kaffee"), tx("2026-11-02", -12.50, "Weltmarkt", "Bestellung Socken"))
+    assert state(conn, known) == ("groceries", "learned", 0) and "Gleicher Zweck" in row(conn, known)["category_reason"]
+    [question] = review.questions(conn)["questions"]
+    assert question["ids"] == [unknown] and question["varied"]
 
 
 def test_payment_service_does_not_speak_for_its_shops(conn):
@@ -214,6 +213,89 @@ def test_rule_changes_leave_everything_else_alone(conn):
 # --- Fragen und Antworten ---------------------------------------------------------------------------
 
 
+def asked(conn) -> list[list[str]]:
+    """Je Frage, was darin steht."""
+    return sorted(sorted(f"{t['counterparty']}: {t['purpose']}" for t in q["transactions"]) for q in review.questions(conn)["questions"])
+
+
+@pytest.mark.parametrize(("together", "apart"), [
+    # Verschiedene Namen, die mit denselben Wörtern anfangen oder sich nur in Buchstaben unterscheiden
+    ([("Kasse der Gemeinde Musterdorf Musikschule", "")], [("Kasse der Gemeinde Musterdorf Friedhof", "")]),
+    ([("X&Y Bonn", "")], [("Z&W Bonn", "")]),
+    ([("A. Beispiel", "")], [("B. Beispiel", "")]),
+    # Derselbe Name mit verschiedenen Zwecken
+    ([("Erika Beispiel", "Anteil Ausflug November"), ("Erika Beispiel", "Anteil Ausflug 12/2026")], [("Erika Beispiel", "Rückgabe Fahrrad")]),
+    # Zahlungsdienst: Händler bekannt, verschieden oder unbekannt
+    ([("PayPal Europe S.a.r.l.", "PP.1.PP . Fadenwerk, Ihr Einkauf bei Fadenwerk"), ("PayPal *Fadenwerk", "")],
+     [("PayPal Europe S.a.r.l.", "PP.2.PP . Tonwelle, Ihr Einkauf bei Tonwelle")]),
+    ([("PayPal Europe S.a.r.l.", "1029 PP.1.PP")], [("PayPal Europe S.a.r.l.", "1030 PP.1.PP . , Ihr Einkauf bei")]),
+    # Die Bank nennt nur die Art der Buchung
+    ([("Kartenzahlung", "Hofladen Birkental")], [("Kartenzahlung", "Schirme Nord")]),
+    # Filialnummern, Rechtsformen und was die Karte dazuschreibt, trennen nicht
+    ([("Fadenwerk GmbH 0412", "Debitk.1 2026-11-02T18:22"), ("Fadenwerk 0815", "Kartenzahlung Kasse Nord")], [("Tonwelle", "")]),
+])
+def test_a_question_is_about_one_recipient_and_purpose(conn, together, apart):
+    book(conn, make_account(conn), *(tx(f"2026-11-{day:02}", -10 - day, *who) for day, who in enumerate((*together, *apart), 1)))
+    lines = [f"{name}: {purpose}" for name, purpose in together]
+    assert asked(conn) == sorted([sorted(lines), *([f"{name}: {purpose}"] for name, purpose in apart)])
+    first = next(q for q in review.questions(conn)["questions"] if len(q["ids"]) == len(together) and q["transactions"][0]["purpose"] in dict(together).values()
+                 and q["transactions"][0]["counterparty"] in dict(together))
+    # Die Antwort gilt nur dafür: Kein anderer Empfänger, kein anderer Zweck klärt sich still mit.
+    assert review.answer(conn, first["ids"], category_id(conn, "gifts"), first["modes"][0]) == 0
+    assert asked(conn) == [[f"{name}: {purpose}"] for name, purpose in apart]
+
+
+def test_other_purposes_are_asked_until_they_make_no_difference(conn):
+    account = make_account(conn)
+    for number, purpose in enumerate(("Apfel", "Birne", "Kirsche", "Pflaume"), 1):
+        [new] = book(conn, account, tx(f"2026-0{number}-01", -10, "Hof Birkental", purpose))
+        assert state(conn, new)[2] == 1
+        [question] = review.questions(conn)["questions"]
+        assert question["modes"][0] == "learn" and question["by_purpose"]
+        if number > 1:
+            assert question["suggestions"][0]["reason"].endswith("aber anderer Zweck")
+        confirm(conn, new, "groceries")
+    [new] = book(conn, account, tx("2026-10-01", -10, "Hof Birkental", "Quitte"))
+    assert state(conn, new) == ("groceries", "learned", 0)
+
+
+def test_always_covers_every_purpose_and_says_so(conn):
+    book(conn, make_account(conn), tx("2026-11-01", -90, "Hof Birkental", "Apfel"), tx("2026-11-02", -10, "Hof Birkental", "Birne"),
+         tx("2026-11-03", -50, "Xylo"))
+    first, second, third = review.questions(conn)["questions"]
+    assert [q["name"] for q in (first, second, third)] == ["Hof Birkental", "Hof Birkental", "Xylo"]  # aufeinander folgend
+    assert (first["others"], third["others"], first["modes"], third["modes"]) == (1, 0, ["learn", "always", "once", "ask"], ["always", "once", "ask"])
+    assert review.answer(conn, first["ids"], category_id(conn, "groceries"), "always") == 1
+
+
+def test_part_of_a_question_can_be_answered(conn):
+    ids = book(conn, make_account(conn), *(tx(f"2026-11-0{d}", -10 * d, "Hof Birkental") for d in (1, 2, 3)))
+    assert review.answer(conn, ids[:1], category_id(conn, "gifts"), "once") == 0
+    [question] = review.questions(conn)["questions"]
+    assert question["ids"] == [ids[2], ids[1]]
+
+
+def test_similar_ones_in_the_list_have_the_same_purpose(conn):
+    first, same, _, _ = book(conn, make_account(conn), tx("2026-11-01", -90, "Erika Beispiel", "Anteil Ausflug"), tx("2026-12-01", -80, "Erika Beispiel", "Anteil Ausflug 2"),
+                             tx("2026-12-02", -70, "Erika Beispiel", "Geschenk Elvira"), tx("2026-12-03", -60, "Erika Beispiel"))
+    review.assign(conn, [first], category_id(conn, "travel"))
+    assert review.similar(conn, first) == [same]
+
+
+def test_unknown_shop_can_only_be_answered_once(conn):
+    book(conn, make_account(conn), tx("2026-11-01", -90, "PayPal Europe S.a.r.l.", "PP.1.PP"), tx("2026-11-02", -9, "PayPal Europe S.a.r.l.", "PP.1.PP Klangbude"))
+    assert [q["modes"] for q in review.questions(conn)["questions"]] == [["once"], ["learn", "once"]]
+
+
+def test_same_account_with_another_name_only_suggests(conn):
+    account = make_account(conn)
+    [first] = book(conn, account, tx("2026-11-01", -80, "Hof Birkental", creditor_id="DE00ZZZ00000000001"))
+    confirm(conn, first, "groceries", "always")
+    [other] = book(conn, account, tx("2026-12-01", -15, "Schirme Nord", creditor_id="DE00ZZZ00000000001"))
+    assert state(conn, other) == ("groceries", "learned", 1)
+    assert row(conn, other)["category_reason"] == "Gleiche Gläubiger-ID wie „Hof Birkental“"
+
+
 def test_answers_can_be_taken_back(conn):
     account = make_account(conn)
     ids = book(conn, account, *(tx(f"2026-11-0{d}", -10, "Hof Birkental") for d in (1, 2, 3)), tx("2026-11-05", -7, "Hof Birkental Bonn"),
@@ -247,8 +329,8 @@ def test_how_an_answer_lasts(conn):
     new = book(conn, account, tx("2026-12-01", -10, "Einmal"), tx("2026-12-01", -10, "Immer"), tx("2026-12-01", -10, "Jedesmal"),
                tx("2026-12-02", -20, "Jedesmal"))
     assert [state(conn, i) for i in new] == [(None, None, 1), ("hobby", "learned", 0), ("hobby", "learned", 1), ("hobby", "learned", 1)]
-    asked = [q for q in review.questions(conn)["questions"] if q["name"] == "Jedesmal"]
-    assert len(asked) == 2 and all(q["each_time"] for q in asked)  # jeder Umsatz einzeln
+    single = [q for q in review.questions(conn)["questions"] if q["name"] == "Jedesmal"]
+    assert len(single) == 2 and all(q["each_time"] and q["modes"][0] == "ask" for q in single)  # jeder Umsatz einzeln
     # Wer „immer so“ widerspricht, hebt es auf.
     review.assign(conn, [new[1]], category_id(conn, "gifts"))
     assert [r["name"] for r in conn.execute("SELECT name FROM payee_choices")] == ["Jedesmal"]
@@ -320,7 +402,7 @@ def test_questions_through_the_api(client):
     assert client.get("/api/dashboard").json()["uncategorized_count"] == 0  # nicht doppelt melden
     assert client.get("/api/transactions", params={"category": "review"}).json()["total"] == 1
     [question] = client.get("/api/review").json()["questions"]
-    assert question["ids"] == [tx_id] and question["examples"][0]["account_name"] == "Bar"
+    assert question["ids"] == [tx_id] and question["transactions"][0]["account_name"] == "Bar"
     assert client.post("/api/review/answer", json={"ids": [tx_id], "category_id": 99_999}).status_code == 404
     assert client.post("/api/review/undo").status_code == 409
     entry = {"payee_key": "hof birkental", "incoming": False}
@@ -354,3 +436,44 @@ def test_upgrade_keeps_assignments(config, monkeypatch):
             (2, "manual", 0, 1), (1, "keyword", 0, 1), (None, None, 0, 1)]
         [new] = book(conn, 1, tx("2026-12-01", -9, "Rewe Ulm"))
         assert row(conn, new)["category_id"] == 2  # Aus der früheren Zuordnung von Hand gelernt
+
+
+def test_upgrade_from_0_7_0_knows_whole_names(config, monkeypatch):
+    """Festlegungen galten für die ersten drei Wörter eines Namens. Jetzt gelten sie nur noch für den Empfänger, bei dem sie entstanden."""
+    school, graves = "Kasse der Gemeinde Musterdorf Musikschule", "Kasse der Gemeinde Musterdorf Friedhof"
+    with monkeypatch.context() as old:
+        old.setattr(db, "MIGRATIONS", db.MIGRATIONS[:12])
+        db.init_db(config.db_path)
+    raw = db.connect(config.db_path)
+    raw.executescript(f"""
+        INSERT INTO accounts(id, name, type, created_at) VALUES (1, 'Giro', 'giro', 'x');
+        INSERT INTO categories(id, name, kind) VALUES (1, 'Musik', 'expense'), (2, 'Früher', 'expense');
+        INSERT INTO transactions(id, account_id, booking_date, amount_cents, counterparty, counterparty_key, category_id, category_source, fingerprint, source, created_at)
+            VALUES (1, 1, '2026-10-01', -1000, '{school}', 'kasse der gemeinde', 1, 'manual', 'a', 'csv', 'x');
+        INSERT INTO payee_choices VALUES ('kasse der gemeinde', 0, '{school}', 'always', 1, 'x'), ('xylo', 0, 'Xylo', 'ask', NULL, 'x');
+        INSERT INTO assignment_log(kind, changes, created_at) VALUES ('answer', '{{"transactions": [], "payees": [["kasse der gemeinde", 0]], "created": null,
+            "choices": [{{"payee_key": "kasse der gemeinde", "incoming": 0, "name": "{school}", "mode": "always", "category_id": 2, "created_at": "x"}}]}}', 'x');
+    """)
+    raw.commit()
+    raw.close()
+    db.init_db(config.db_path)
+    with db.session(config.db_path) as conn:
+        def choices():
+            return [tuple(r) for r in conn.execute("SELECT payee_key, category_id FROM payee_choices ORDER BY payee_key")]
+
+        whole = "kasse der gemeinde musterdorf musikschule"
+        assert choices() == [(whole, 1), ("xylo", None)]
+        known, other = book(conn, 1, tx("2026-12-01", -9, school), tx("2026-12-01", -9, graves))
+        assert (row(conn, known)["category_id"], row(conn, known)["review"], row(conn, other)["review"]) == (1, 0, 1)
+        assert review.undo_answer(conn) and choices() == [(whole, 2), ("xylo", None)]
+
+
+def test_learned_entry_leads_to_exactly_its_transactions(client):
+    account = client.post("/api/accounts", json={"name": "Bar", "type": "cash", "opening_date": "2026-01-01"}).json()["id"]
+    ids = [client.post("/api/transactions", json={"account_id": account, "booking_date": "2026-11-01", "amount_cents": -500, "counterparty": name}).json()["id"]
+           for name in ("Kasse der Gemeinde Musterdorf Musikschule", "Kasse der Gemeinde Musterdorf Friedhof")]
+    category = next(c["id"] for c in client.get("/api/categories").json() if c["slug"] == "gifts")
+    client.post("/api/review/answer", json={"ids": ids[:1], "category_id": category, "mode": "always"})
+    [entry] = client.get("/api/learned").json()["entries"]
+    shown = client.get("/api/transactions", params={"payee": entry["payee_key"]}).json()["items"]
+    assert [t["id"] for t in shown] == ids[:1]

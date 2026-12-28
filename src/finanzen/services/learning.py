@@ -1,7 +1,8 @@
 """Kategorien aus dem lernen, was der Benutzer zugeordnet oder bestätigt hat.
 
 Ein Umsatz liefert mehrere Hinweise auf seine Kategorie: gleicher Empfänger, ähnlicher Empfänger, ähnliche Wörter,
-mitgelieferte Stichwörter. Beim selben Empfänger zählt, wie einheitlich die bisherigen Zuordnungen sind. Wie zuverlässig die
+mitgelieferte Stichwörter. Derselbe Empfänger ist nur, wer genauso heißt. Eine Zuordnung gilt bei ihm für denselben Zweck; bei
+einem anderen Zweck ist sie nur ein Vorschlag, bis sich zeigt, dass der Zweck keinen Unterschied macht. Wie zuverlässig die
 übrigen Hinweise sind, misst die Anwendung selbst: Sie geht die bestätigten Umsätze der Reihe nach durch und fragt sich bei
 jedem neuen Empfänger, ob sie mit dem Wissen von damals richtig gelegen hätte. Nur ein Hinweis, der sich so bewährt hat, darf
 ohne Rückfrage entscheiden.
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 
 from sqlcipher3 import dbapi2 as sqlite3
 
-from ..textnorm import counterparty_key, normalize, words
+from ..textnorm import full_key, normalize, words
 
 SURE = 0.9  # ab hier ohne Rückfrage
 USABLE = 0.5  # darunter lieber gar keine vorläufige Kategorie
@@ -32,17 +33,27 @@ _PRIORS = {
     "purpose": (0.95, 20),
     "amount": (0.93, 10),
     "branch": (0.94, 20),
+    "account": (0.80, 10),
     "brand": (0.75, 10),
     "words": (0.70, 10),
     "keyword": (0.95, 40),
     "keyword_purpose": (0.70, 10),
     "other_way": (0.75, 10),
 }
+_NEW_PURPOSE = 0.8  # Ein ähnlicher Betrag sagt weniger, wenn der Zweck ein anderer ist.
 _FADING = 0.85  # Jede neuere Zuordnung beim selben Empfänger mindert das Gewicht der älteren.
+_OWN = {"payee", "branch", "account"}  # Eigene Zuordnungen gehen mitgelieferten Stichwörtern vor.
 _KEPT = 0.25  # Eine nie geänderte Zuordnung ist ein schwächerer Beleg als eine bestätigte.
 
 # Zahlungsdienste: Der eigentliche Händler steht hinter einem Stern oder im Verwendungszweck.
-_SERVICES = ("paypal", "klarna", "sumup", "adyen", "stripe", "mollie", "payone", "unzer", "nexi", "zettle")
+_SERVICES = ("paypal", "klarna", "sumup", "adyen", "stripe", "mollie", "payone", "unzer", "nexi", "zettle", "concardis", "first data",
+             "telecash", "ratepay", "riverty", "secupay", "novalnet", "heidelpay", "giropay", "computop", "vr payment", "worldline")
+# Manche Banken schreiben statt eines Empfängers nur die Art der Buchung.
+_NO_NAME = {
+    "kartenzahlung", "kartenumsatz", "karte", "debitkarte", "debitk", "girocard", "kreditkarte", "kreditkartenumsatz", "lastschrift",
+    "basislastschrift", "folgelastschrift", "sepa", "ueberweisung", "echtzeitueberweisung", "dauerauftrag", "gutschrift", "umsatz",
+    "buchung", "zahlung", "zahlungseingang", "zahlungsausgang", "empfaenger", "auftraggeber", "unbekannt", "online",
+}
 _BOUGHT_AT = re.compile(r"\b(?:einkauf|kauf|bestellung|zahlung) bei:? (.+?)(?:,|;| eref| mref|$)", re.IGNORECASE)
 # Hinter diesen Namensanfängen steckt jedes Mal etwas anderes.
 _VAGUE = {
@@ -50,40 +61,75 @@ _VAGUE = {
     "dr", "prof", "herr", "frau", "familie", "firma", "haus", "online", "shop", "der", "die", "das", "am", "im", "zum", "zur",
     "the", "la", "le", "el", "san", "st", "alte", "neue", "gebr", "gebrueder", "kartenzahlung", "lastschrift",
 }
+# Mitgelieferte Stichwörter, die eine Art von Geschäft nennen und keine Kette: Zwei Hotels sind nicht derselbe Empfänger.
+_TRADES = {
+    "apotheke", "arztpraxis", "autohaus", "baecker", "baeckerei", "barber", "bistro", "brauhaus", "buchhandlung", "cafe", "camping",
+    "eiscafe", "familienkasse", "finanzamt", "finanzkasse", "fitness", "fleischerei", "friseur", "gasthaus", "gemeindekasse", "getraenke",
+    "haarstudio", "hausverwaltung", "hostel", "hotel", "imbiss", "kindergarten", "kino", "kita", "kletterhalle", "klinik", "konzert",
+    "kosmetik", "krankenkasse", "metzgerei", "museum", "optiker", "parkhaus", "pizzeria", "praxis", "restaurant", "ristorante",
+    "schulverein", "schwimmbad", "spende", "sportverein", "stadtkasse", "stadtwerke", "steuerkasse", "sushi", "tankstelle", "taxi",
+    "theater", "tierarzt", "tierheilpraxis", "trattoria", "turnverein", "universitaet", "verkehrsbetriebe", "versicherung",
+    "volkshochschule", "waschanlage", "waschstrasse", "werkstatt", "zahnaerzt", "zahnarzt",
+}
+# Ortsangaben hinter einem Namen. Weitere erkennt die Anwendung daran, dass sie hinter ganz verschiedenen Namen stehen.
+_PLACES = {
+    "aachen", "augsburg", "berlin", "bielefeld", "bochum", "bonn", "bottrop", "braunschweig", "bremen", "bremerhaven", "chemnitz",
+    "cottbus", "darmstadt", "dortmund", "dresden", "duesseldorf", "duisburg", "erfurt", "erlangen", "essen", "frankfurt", "freiburg",
+    "fuerth", "gelsenkirchen", "goettingen", "hagen", "halle", "hamburg", "hamm", "hannover", "heidelberg", "heilbronn", "herne",
+    "hildesheim", "ingolstadt", "jena", "karlsruhe", "kassel", "kiel", "koblenz", "koeln", "krefeld", "leipzig", "leverkusen",
+    "ludwigshafen", "luebeck", "magdeburg", "mainz", "mannheim", "moenchengladbach", "moers", "muelheim", "muenchen", "muenster",
+    "neuss", "nuernberg", "oberhausen", "offenbach", "oldenburg", "osnabrueck", "paderborn", "pforzheim", "potsdam", "recklinghausen",
+    "regensburg", "remscheid", "reutlingen", "rostock", "saarbruecken", "salzgitter", "siegen", "solingen", "stuttgart", "trier",
+    "ulm", "wiesbaden", "wolfsburg", "wuerzburg", "wuppertal", "deutschland", "germany",
+    "nord", "sued", "ost", "west", "mitte", "zentrum", "city", "innenstadt", "altstadt", "bahnhof", "hbf", "hauptbahnhof",
+}
+_TOWN_AFTER = 3  # hinter so vielen verschiedenen Namen steht ein Wort, das als Ort gilt
 _FILLER = {
     "kartenzahlung", "rechnung", "rechnungsnummer", "rg", "re", "nr", "vom", "von", "fuer", "ihr", "ihre", "ihren", "einkauf", "bei",
     "mit", "der", "die", "das", "den", "dem", "des", "im", "am", "an", "in", "zu", "zum", "zur", "auf", "aus", "ist", "www", "com",
     "sepa", "lastschrift", "folgelastschrift", "basislastschrift", "ueberweisung", "gutschrift", "dauerauftrag", "datum", "uhr",
     "eref", "mref", "cred", "svwz", "kref", "end", "ref", "kundennummer", "kunde", "vertrag", "vielen", "dank", "pp", "karte",
+    "zahlung", "bestellung", "bestellnummer", "auftrag", "auftragsnummer", "beleg", "belegnummer", "kauf", "danke", "betrag", "buchung",
+    "vertragsnummer", "mandat", "mandatsreferenz", "referenz", "verwendungszweck", "iban", "bic", "tan", "echtzeit", "kurs", "usd", "gbp", "chf",
+    "januar", "februar", "maerz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember",
+    "jan", "feb", "mrz", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez", "monat", "quartal", "halbjahr", "jahr",
 }
+# Bei Kartenzahlungen im Laden nennt der Zweck nur Technisches.
+_BY_CARD = re.compile(r"\b(?:kartenzahlung|kartenumsatz|debitk\w*|kreditkartenumsatz|girocard|elv\d*)\b")
 _AMOUNTS = (5_00, 15_00, 50_00, 150_00, 500_00, 1500_00)
 
 
 @dataclass
 class Payee:
-    key: str  # stabil über Filialnummern hinweg, '' wenn unbekannt
+    key: str  # der ganze Name ohne Filialnummern, '' wenn unbekannt
     name: str
-    vague: bool = False  # ein Zahlungsdienst, der eigentliche Händler ist unbekannt
+    vague: bool = False  # nur ein Zahlungsdienst oder die Art der Buchung, der eigentliche Empfänger ist unbekannt
 
 
 def payee_of(tx: dict) -> Payee:
     """Wer wirklich hinter einem Umsatz steht, bei Zahlungsdiensten möglichst der Händler."""
     if tx.get("merchant_key"):
-        return Payee(tx["merchant_key"], tx["merchant"])
+        return Payee(full_key(tx["merchant"]), tx["merchant"])
     name = tx["counterparty"]
+    key = full_key(name)
     if normalize(name).startswith(_SERVICES):
         shop = name.partition("*")[2].strip()
         if not shop and (found := _BOUGHT_AT.search(tx["purpose"])):
             shop = found[1].strip()
-        if counterparty_key(shop):
-            return Payee(counterparty_key(shop), shop)
-        return Payee(tx["counterparty_key"], name, vague=True)
-    return Payee(tx["counterparty_key"], name)
+        if full_key(shop):
+            return Payee(full_key(shop), shop)
+        return Payee(key, name, vague=True)
+    return Payee(key, name, vague=_NO_NAME.issuperset(key.split()))
 
 
-def signature(tx: dict) -> str:
-    """Verwendungszweck ohne Nummern und Floskeln. Daran sind Umsätze ohne erkennbaren Empfänger wiederzuerkennen."""
-    return " ".join(w for w in words(tx["purpose"]) if len(w) > 2 and w not in _FILLER)
+def signature(tx: dict, payee: Payee) -> str:
+    """Worum es ging: die Artikel oder der Verwendungszweck ohne Nummern, Monate und Floskeln. '', wenn nichts davon übrig bleibt."""
+    text, own = tx.get("merchant_items") or tx["purpose"], set()
+    if payee.key and not payee.vague:
+        if not tx.get("merchant_items") and _BY_CARD.search(normalize(f"{tx['booking_type']} {text}")):
+            return ""
+        own = set(payee.key.split())
+    return " ".join(sorted({w for w in words(text) if len(w) > 2 and w not in _FILLER and w not in own}))
 
 
 @dataclass
@@ -184,7 +230,8 @@ class Memory:
     """Alles, was sich aus den bestätigten Umsätzen lernen lässt."""
 
     def __init__(self, conn: sqlite3.Connection, known_words: Iterable[str], keyword_hints) -> None:
-        self._known_words = frozenset(known_words)
+        self._brands = frozenset(known_words) - _TRADES
+        self._places = _PLACES | self._towns(conn)
         self._keyword_hints = keyword_hints
         self._votes: dict[tuple, _Votes] = defaultdict(_Votes)
         self._words = {True: _Words(), False: _Words()}
@@ -207,14 +254,15 @@ class Memory:
             return
         if not self._exact(tx, payee, incoming):
             self._test(tx, payee, incoming)
-        vote = _Vote(tx["category_id"], tx["amount_cents"], payee.name, signature(tx))
-        for key in (*self._exact_keys(tx, payee), *self._similar_keys(payee)):
+        vote = _Vote(tx["category_id"], tx["amount_cents"], payee.name, signature(tx, payee))
+        exact = self._exact_key(tx, payee)
+        for key in (*([exact] if exact else []), *self._account_keys(tx, payee), *self._similar_keys(payee)):
             self._votes[(*key, incoming)].items.append(vote)
         self._words[incoming].add(*_features(tx, payee), tx["category_id"], payee)
 
     def _test(self, tx: dict, payee: Payee, incoming: bool) -> None:
         """Ein neuer Empfänger: Hätten die übrigen Hinweise gestimmt?"""
-        for hint in self._loose(tx, payee, incoming, rate=False):
+        for hint in (*self._relatives(tx, payee, incoming, rate=False), *self._general(tx, payee, incoming, rate=False)):
             if hint.signal != "words" or hint.confidence >= USABLE:
                 self._cases[hint.signal][0] += hint.category_id == tx["category_id"]
                 self._cases[hint.signal][1] += 1
@@ -229,46 +277,77 @@ class Memory:
     # --- Merkmale -------------------------------------------------------------------------------------
 
     @staticmethod
-    def _exact_keys(tx: dict, payee: Payee) -> list[tuple]:
+    def _towns(conn: sqlite3.Connection) -> set[str]:
+        """Letzte Wörter, die hinter ganz verschiedenen Namen stehen."""
+        behind: dict[str, set[str]] = defaultdict(set)
+        for (name,) in conn.execute("SELECT DISTINCT counterparty FROM transactions"):
+            first, *rest = full_key(name).split() or [""]
+            if rest:
+                behind[rest[-1]].add(first)
+        return {word for word, names in behind.items() if len(names) >= _TOWN_AFTER}
+
+    @staticmethod
+    def _exact_key(tx: dict, payee: Payee) -> tuple | None:
         if payee.vague or not payee.key:
-            text = signature(tx)
-            return [("text", f"{payee.key}|{text}")] if text else []
-        keys = [("payee", payee.key)]
-        if payee.key == tx["counterparty_key"]:
-            # Bei Zahlungsdiensten gehören Gläubiger-ID und Gegenkonto dem Dienst, nicht dem Händler.
-            keys += [(kind, tx[column]) for kind, column in (("creditor", "creditor_id"), ("iban", "counterparty_iban")) if tx[column]]
-        return keys
+            text = signature(tx, payee)
+            return ("text", f"{payee.key}|{text}") if text else None
+        return "payee", payee.key
+
+    @staticmethod
+    def _account_keys(tx: dict, payee: Payee) -> list[tuple]:
+        # Bei Zahlungsdiensten gehören Gläubiger-ID und Gegenkonto dem Dienst, nicht dem Händler.
+        if payee.vague or not payee.key or payee.key != full_key(tx["counterparty"]):
+            return []
+        return [(kind, tx[column]) for kind, column in (("creditor", "creditor_id"), ("iban", "counterparty_iban")) if tx[column]]
+
+    def _chain(self, payee: Payee) -> str | None:
+        """Name ohne Ortsangabe, sofern er dann noch etwas aussagt: „Hofladen Beispiel Bonn“ und „Hofladen Beispiel//Trier“."""
+        first, *rest = payee.key.split()
+        town = self._places | set(full_key(payee.name.partition("/")[2]).split())
+        kept = [first, *(w for w in rest if w not in town)]
+        if len(kept) == 1 and first not in self._brands and "//" not in payee.name or all(w in _VAGUE or w in _TRADES for w in kept):
+            return None
+        return " ".join(kept)
 
     def _similar_keys(self, payee: Payee) -> list[tuple]:
-        """Dieselbe Kette an einem anderen Ort: die ersten beiden Wörter, oder nur das erste."""
+        """Dieselbe Kette an einem anderen Ort, sonst ein ähnlicher Name: die ersten beiden Wörter oder nur das erste."""
         parts = payee.key.split()
         if not parts or payee.vague:
             return []
-        return [("two", " ".join(parts[:2])), ("one", parts[0])] if len(parts) > 1 else [("one", parts[0])]
+        keys = [("chain", chain)] if (chain := self._chain(payee)) else []
+        return keys + ([("two", " ".join(parts[:2]))] if len(parts) > 1 else []) + [("one", parts[0])]
 
     # --- Hinweise -------------------------------------------------------------------------------------
 
-    def _exact(self, tx: dict, payee: Payee, incoming: bool) -> tuple[str, _Votes] | None:
-        for kind, key in self._exact_keys(tx, payee):
-            if found := self._votes.get((kind, key, incoming)):
-                return kind, found
-        return None
+    def _exact(self, tx: dict, payee: Payee, incoming: bool) -> _Votes | None:
+        key = self._exact_key(tx, payee)
+        return self._votes.get((*key, incoming)) if key else None
 
-    def _loose(self, tx: dict, payee: Payee, incoming: bool, rate: bool = True) -> list[Hint]:
-        """Hinweise für einen Empfänger, zu dem es noch keine Zuordnung gibt."""
-        def trust(signal: str) -> float:
-            return self.reliability(signal) if rate else 1.0
-
+    def _relatives(self, tx: dict, payee: Payee, incoming: bool, rate: bool = True) -> list[Hint]:
+        """Hinweise von Empfängern, die ähnlich heißen oder dasselbe Konto benutzen."""
         hints = []
+        for kind, key in self._account_keys(tx, payee):
+            if votes := self._votes.get((kind, key, incoming)):
+                trust = self.reliability("account") if rate else 1.0
+                same = "Gleiche Gläubiger-ID wie" if kind == "creditor" else "Gleiches Gegenkonto wie"
+                hints += [Hint("account", c, trust * share, f"{same} „{votes.items[-1].name}“") for c, share in votes.shares()[:3]]
+                break
         for kind, key in self._similar_keys(payee):
             votes = self._votes.get((kind, key, incoming))
             if votes and not (kind == "one" and key in _VAGUE):
-                first = key.split()[0]
-                signal = "branch" if first not in _VAGUE and (kind == "two" or first in self._known_words) else "brand"
-                hints += [Hint(signal, category_id, trust(signal) * share, f"Ähnlicher Empfänger wie „{votes.items[-1].name}“")
-                          for category_id, share in votes.shares()[:3]]
+                # Bei bekannten Ketten genügt das erste Wort: „REWE Markt“ und „REWE City“.
+                signal = "branch" if kind == "chain" or key.split()[0] in self._brands else "brand"
+                trust = self.reliability(signal) if rate else 1.0
+                hints += [Hint(signal, c, trust * share, f"Ähnlicher Empfänger wie „{votes.items[-1].name}“") for c, share in votes.shares()[:3]]
                 break
-        hints += [Hint(signal, category_id, trust(signal), reason) for signal, category_id, reason in self._keyword_hints(tx, payee)]
+        return hints
+
+    def _general(self, tx: dict, payee: Payee, incoming: bool, rate: bool = True) -> list[Hint]:
+        """Hinweise aus Stichwörtern, einzelnen Wörtern und der Gegenrichtung."""
+        def trust(signal: str) -> float:
+            return self.reliability(signal) if rate else 1.0
+
+        hints = [Hint(signal, category_id, trust(signal), reason) for signal, category_id, reason in self._keyword_hints(tx, payee)]
         model = self._words[incoming]
         hints += [Hint("words", category_id, trust("words") * chance, f"„{word}“ wie bei „{model.example[word, category_id]}“")
                   for category_id, chance, word in model.guess(*_features(tx, payee))]
@@ -277,39 +356,53 @@ class Memory:
             hints.append(Hint("other_way", category_id, trust("other_way") * share, f"Wie deine Zuordnung bei „{payee.name}“ in der Gegenrichtung"))
         return hints
 
+    @staticmethod
+    def _ranked(hints: list[Hint]) -> list[Hint]:
+        """Eigene Zuordnungen zuerst. Kommt ein anderer Hinweis zum selben Schluss, zählt der sicherere von beiden."""
+        hints = sorted((h for h in hints if h.confidence >= _WORTH_SAYING), key=lambda h: (h.signal not in _OWN, -h.confidence))
+        if hints:
+            strongest = max((h for h in hints if h.category_id == hints[0].category_id), key=lambda h: h.confidence)
+            hints.remove(strongest)
+            hints.insert(0, strongest)
+        return hints
+
     def varied(self, tx: dict) -> bool:
         """Hat der Benutzer bei diesem Empfänger schon verschiedene Kategorien gewählt?"""
-        exact = self._exact(tx, payee_of(tx), tx["amount_cents"] > 0)
-        return exact is not None and len(exact[1].shares()) > 1
+        votes = self._exact(tx, payee_of(tx), tx["amount_cents"] > 0)
+        return votes is not None and len(votes.shares()) > 1
 
     def hints(self, tx: dict) -> list[Hint]:
         """Alle Hinweise, der maßgebliche zuerst. Er entscheidet, wenn seine Sicherheit reicht."""
         payee, incoming = payee_of(tx), tx["amount_cents"] > 0
-        exact = self._exact(tx, payee, incoming)
-        if exact is None:
-            hints = self._loose(tx, payee, incoming)
-            # Eine Berichtigung bei derselben Kette wiegt mehr als ein mitgeliefertes Stichwort.
-            return sorted((h for h in hints if h.confidence >= _WORTH_SAYING), key=lambda h: (h.signal != "branch", -h.confidence))
+        votes = self._exact(tx, payee, incoming)
+        if votes is None:
+            return self._ranked([*self._relatives(tx, payee, incoming), *self._general(tx, payee, incoming)])
 
-        kind, votes = exact
-        shares, name = votes.shares(), votes.items[-1].name
-        trust = self.reliability("payee")
-        same = {"payee": f"bei „{name}“", "creditor": f"mit derselben Gläubiger-ID („{name}“)", "iban": f"mit demselben Gegenkonto („{name}“)", "text": "mit demselben Verwendungszweck"}[kind]
-        number = Counter(v.category_id for v in votes.items)
+        shares, trust, text = votes.shares(), self.reliability("payee"), signature(tx, payee)
+        same = "mit demselben Verwendungszweck" if payee.vague or not payee.key else f"bei „{votes.items[-1].name}“"
+        number, purposes = Counter(v.category_id for v in votes.items), {v.text for v in votes.items}
         hints = [Hint("payee", c, trust * share, f"Wie deine Zuordnung {same}" if number[c] == 1 else f"Wie {number[c]} deiner Zuordnungen {same}")
                  for c, share in shares]
         if len(shares) == 1:
+            if text not in purposes:
+                # Ein neuer Zweck: Sicher ist die Kategorie erst, wenn schon mehrere Zwecke zur selben geführt haben.
+                known = 1 - 1 / (2 * len(purposes) + 2)
+                if known < SURE:
+                    hints[0].reason += ", aber anderer Zweck"
+                hints[0].confidence = min(trust, known)
+                return self._ranked([*hints, *self._general(tx, payee, incoming)])
             return hints
         # Verschiedene Kategorien beim selben Empfänger: Vielleicht macht der Zweck, der Betrag oder ein Wort den Unterschied.
-        text = signature(tx)
-        alike = [v for v in votes.items if text and v.text == text]
-        if len(alike) >= 2:
+        if text in purposes - {""}:
+            alike = [v for v in votes.items if v.text == text]
             category_id, share = votes.shares(alike)[0]
-            hints.append(Hint("purpose", category_id, self.reliability("purpose") * share, f"Gleicher Zweck wie bei {len(alike)} deiner Zuordnungen {same}"))
+            hints.append(Hint("purpose", category_id, self.reliability("purpose") * share, f"Gleicher Zweck wie bei deiner Zuordnung {same}"
+                              if len(alike) == 1 else f"Gleicher Zweck wie bei {len(alike)} deiner Zuordnungen {same}"))
         near = votes.near(tx["amount_cents"])
         if len(near) >= 3:
             category_id, share = votes.shares(near)[0]
-            hints.append(Hint("amount", category_id, self.reliability("amount") * share, f"Ähnlicher Betrag wie {len(near)} deiner Zuordnungen {same}"))
+            doubt = _NEW_PURPOSE if text and text not in purposes else 1
+            hints.append(Hint("amount", category_id, self.reliability("amount") * share * doubt, f"Ähnlicher Betrag wie {len(near)} deiner Zuordnungen {same}"))
         model = self._words[incoming]
         hints += [Hint("words", c, self.reliability("words") * chance, f"„{word}“ wie bei „{model.example[word, c]}“")
                   for c, chance, word in model.guess(*_features(tx, payee)) if c in number]

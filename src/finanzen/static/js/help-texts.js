@@ -160,18 +160,21 @@ export const TOPICS = [
 
   { id: "zuordnung", group: "Im Alltag", title: "Zuordnung prüfen: was Finanzen lernt", pages: ["pruefen"], words: "vorschlag zweifel lernen automatisch vorläufig immer so jedes mal fragen vergessen",
     text: [
-      "Eindeutiges ordnet Finanzen selbst zu. Nur wenn es zweifelt, erscheint hier eine Frage, jeweils eine für alle ähnlichen Umsätze. Bis zu deiner Antwort gilt der beste Vorschlag vorläufig, in der Liste steht dann „zu prüfen“.",
+      "Eindeutiges ordnet Finanzen selbst zu. Nur wenn es zweifelt, erscheint hier eine Frage. Zusammen stehen darin nur Umsätze mit demselben Empfänger und demselben Zweck. Bis zu deiner Antwort gilt der beste Vorschlag vorläufig, in der Liste steht dann „zu prüfen“.",
       { steps: [
         "Einen Vorschlag anklicken, mit *Andere Kategorie* selbst wählen oder eine neue anlegen. Es gehen auch die Tasten 1 bis 3, A und N.",
-        "Darunter festlegen, was beim nächsten Mal passieren soll.",
+        "Passt nicht alles zusammen, vorher bei den übrigen den Haken wegnehmen. Der Rest bleibt als eigene Frage stehen.",
+        "Unten festlegen, was beim nächsten Mal passieren soll.",
         "Vertippt? *Letzte Antwort zurücknehmen* stellt den vorigen Stand wieder her.",
       ] },
       { list: [
-        "*Immer so*: für Empfänger, bei denen es keine Ausnahme gibt.",
-        "*Je nach Umsatz*: Finanzen achtet auf Zweck und Betrag, etwa bei Versicherungen oder Marktplätzen.",
+        "*Bei diesem Zweck*: gilt für diesen Empfänger, solange der Zweck gleich ist, etwa bei Versicherungen oder Privatpersonen.",
+        "*Immer so*: für Empfänger, bei denen es keine Ausnahme gibt. Gilt auch bei anderem Zweck.",
+        "*Je nach Umsatz*: für Empfänger, bei denen du schon Verschiedenes gewählt hast. Finanzen achtet auf Zweck und Betrag.",
         "*Nur diese Umsätze*: ein Einzelfall, aus dem nichts gelernt werden soll.",
         "*Jedes Mal fragen*: für Empfänger, bei denen es immer etwas anderes sein kann.",
       ] },
+      "PayPal nennt den Händler nicht immer. Solche Umsätze stehen einzeln da. Liest du die Umsatzdatei von PayPal unter *Datei-Import* ein, erkennt Finanzen die Händler.",
       "Gelernt wird nur auf deinem Rechner. Unter *Was Finanzen gelernt hat* siehst du alles und kannst einzelne Einträge ändern oder vergessen lassen. Warum ein Umsatz so zugeordnet ist, steht am Umsatz selbst.",
     ], to: [["pruefen", "Zur Zuordnung"]], see: ["kategorien", "wohin"] },
 

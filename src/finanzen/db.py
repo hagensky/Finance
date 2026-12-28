@@ -13,6 +13,8 @@ from pathlib import Path
 
 from sqlcipher3 import dbapi2 as sqlite3
 
+from .textnorm import full_key
+
 MIGRATIONS: list[str] = [
     # 1 – Grundschema
     """
@@ -558,6 +560,12 @@ MIGRATIONS: list[str] = [
     """
     INSERT INTO settings(key, value) SELECT 'first_steps_visible', '0' WHERE EXISTS (SELECT 1 FROM accounts);
     """,
+    # 13 – Was zu einem Empfänger festgelegt ist, gilt für seinen ganzen Namen, nicht mehr nur für die ersten drei Wörter.
+    """
+    UPDATE OR REPLACE payee_choices SET payee_key = full_key(name) WHERE full_key(name) NOT IN ('', payee_key);
+    -- Frühere Antworten nennen ihre Empfänger noch mit dem kurzen Schlüssel. Zurücknehmen lassen sie sich weiterhin.
+    UPDATE assignment_log SET changes = json_set(changes, '$.short_keys', json('true')) WHERE kind = 'answer';
+    """,
 ]
 
 
@@ -607,6 +615,7 @@ def connect(path: Path, key: str | None = None) -> sqlite3.Connection:
         conn.isolation_level = "IMMEDIATE"
         # SQLite kennt Groß-/Kleinschreibung nur für ASCII; so findet die Suche auch "Bäcker" und "BÄCKER".
         conn.create_function("fold", 1, lambda text: (text or "").casefold(), deterministic=True)
+        conn.create_function("full_key", 1, lambda text: full_key(text or ""), deterministic=True)
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
