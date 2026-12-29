@@ -149,6 +149,7 @@ export const TOPICS = [
   { id: "umsaetze", group: "Im Alltag", title: "Umsätze finden, erfassen und bearbeiten", pages: ["umsaetze"], words: "suchen filtern manuell von hand bargeld aufteilen splitten notiz mehrere nicht auswerten export",
     text: [
       "Ein Klick auf einen Umsatz öffnet alles, was dazu bekannt ist. Die Kategorie änderst du auch direkt in der Liste.",
+      "Hat derselbe Empfänger weitere Umsätze mit anderer Kategorie, bietet Finanzen nach der Änderung an, sie mitzuziehen: nur die mit gleichem Zweck oder alle. *Rückgängig* holt den vorigen Stand zurück.",
       { head: "Bargeld oder etwas anderes von Hand erfassen" },
       { steps: ["*Umsatz erfassen* anklicken.", "Konto, Betrag, Datum und Empfänger eintragen. Die Kategorie kannst du offen lassen, dann sucht Finanzen eine passende.", "Speichern."] },
       { head: "Einen Einkauf aufteilen" },

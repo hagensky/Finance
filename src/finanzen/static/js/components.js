@@ -136,13 +136,15 @@ export function Modal({ title, onClose, children, footer, wide, side, onSubmit }
     const dialog = ref.current;
     if (!dialog.open) dialog.showModal();
     dialog.querySelector("[autofocus]")?.focus();
-    return () => dialog.close();
+    showToastsIn([...openDialogs, ref]);
+    return () => { showToastsIn(openDialogs.filter((d) => d !== ref)); dialog.close(); };
   }, []);
   const body = html`<header><h2>${title}</h2><button type="button" class="quiet icon-only" aria-label="Schließen" onClick=${onClose}><${Icon} name="close" /></button></header>
     <div class="modal-body">${children}</div>
     ${footer && html`<footer>${footer}</footer>`}`;
   return html`<dialog ref=${ref} class=${`${wide ? "wide" : ""} ${side ? "side" : ""}`} aria-label=${title} onCancel=${(e) => { e.preventDefault(); onClose(); }}>
     ${onSubmit ? html`<form onSubmit=${onSubmit}>${body}</form>` : html`<div class="modal-content">${body}</div>`}
+    <${Toasts} dialog=${ref} />
   </dialog>`;
 }
 
@@ -157,40 +159,55 @@ export function SimilarCategory({ name, kind, except, action }) {
 
 // --- Rückfragen, Meldungen und Kategorieauswahl gibt es einmal pro Anwendung ------------------------
 
-let showConfirm, showToast, showPicker;
+let showConfirm, showPicker;
+
+// Ein offenes Fenster verdeckt und sperrt alles dahinter. Meldungen stehen deshalb immer im obersten.
+let toasts = [], openDialogs = [];
+const toastViews = new Set();
+const setToasts = (next) => { toasts = next; toastViews.forEach((update) => update({})); };
+const showToastsIn = (dialogs) => { openDialogs = dialogs; setToasts(toasts); };
+const dismiss = (id) => setToasts(toasts.filter((t) => t.id !== id));
+
+function Toasts({ dialog }) {
+  const [, update] = useState();
+  useLayoutEffect(() => { toastViews.add(update); update({}); return () => toastViews.delete(update); }, []);
+  if (openDialogs[openDialogs.length - 1] !== dialog) return null;
+  return html`<div class="toasts" aria-live="polite">${toasts.map((t) => html`<div class=${`toast ${t.kind}`} key=${t.id}>
+    <${Icon} name=${t.kind === "error" ? "warning" : "check"} /><div class="toast-text"><span>${t.text}</span>
+    ${t.actions.map(({ label, run }) => html`<button type="button" class="link" key=${label} onClick=${() => { dismiss(t.id); run(); }}>${label}</button>`)}</div>
+    <button type="button" class="quiet icon-only" aria-label="Meldung schließen" onClick=${() => dismiss(t.id)}><${Icon} name="close" /></button>
+  </div>`)}</div>`;
+}
 
 /** Rückfrage vor nicht umkehrbaren Aktionen. Liefert true oder false. */
 export const confirmAction = (options) => new Promise((resolve) => showConfirm({ ...options, resolve }));
-/** Kurze Meldung unten rechts, auf Wunsch mit Aktion: {label, run}. Mit `stay` bleibt sie, bis sie jemand schließt. */
-export const toast = (text, { kind = "success", action, stay } = {}) => showToast({ text, kind, action, stay });
+/**
+ * Kurze Meldung unten rechts, auf Wunsch mit einer Aktion {label, run} oder mehreren. Mit `stay` bleibt sie, bis sie jemand schließt.
+ * Mit `topic` ersetzt sie die vorige zum selben Thema.
+ */
+export const toast = (text, { kind = "success", action, actions = action ? [action] : [], stay, topic } = {}) => {
+  const id = Math.random();
+  const kept = toasts.filter((t) => !topic || t.topic !== topic);
+  setToasts([...kept.filter((t, i) => t.stay || i >= kept.length - 2), { id, text, kind, actions, stay, topic }]);
+  if (!stay) setTimeout(() => dismiss(id), !actions.length ? 5000 : topic ? 30000 : 12000);
+};
 /** Kategorie wählen. Liefert die ID, null (keine Kategorie) oder undefined (abgebrochen). */
 export const pickCategory = (anchor, current, kind) =>
   new Promise((resolve) => showPicker({ rect: anchor.getBoundingClientRect(), current, kind, resolve, anchor }));
 
 export function Overlays() {
   const [confirm, setConfirm] = useState(null);
-  const [toasts, setToasts] = useState([]);
   const [picker, setPicker] = useState(null);
   showConfirm = setConfirm;
   showPicker = (next) => setPicker((old) => { old?.resolve(undefined); return next; });
-  showToast = (item) => {
-    const id = Math.random();
-    setToasts((all) => [...all.filter((t, i) => t.stay || i >= all.length - 2), { ...item, id }]);
-    if (!item.stay) setTimeout(() => dismiss(id), item.action ? 12000 : 5000);
-  };
   const answer = (value) => { confirm.resolve(value); setConfirm(null); };
-  const dismiss = (id) => setToasts((all) => all.filter((t) => t.id !== id));
   return html`
     ${confirm && html`<${Modal} title=${confirm.title} onClose=${() => answer(false)} footer=${html`
         <button onClick=${() => answer(false)}>Abbrechen</button>
         <button class=${confirm.danger === false ? "primary" : "danger"} autofocus onClick=${() => answer(true)}>${confirm.confirm}</button>`}>
       <p>${confirm.text}</p><//>`}
     ${picker && html`<${CategoryPicker} key=${picker.rect.top} ...${picker} onDone=${(id) => { picker.resolve(id); setPicker(null); picker.anchor.focus?.(); }} />`}
-    <div class="toasts" aria-live="polite">${toasts.map((t) => html`<div class=${`toast ${t.kind}`} key=${t.id}>
-      <${Icon} name=${t.kind === "error" ? "warning" : "check"} /><span>${t.text}</span>
-      ${t.action && html`<button class="link" onClick=${() => { dismiss(t.id); t.action.run(); }}>${t.action.label}</button>`}
-      <button class="quiet icon-only" aria-label="Meldung schließen" onClick=${() => dismiss(t.id)}><${Icon} name="close" /></button>
-    </div>`)}</div>`;
+    <${Toasts} />`;
 }
 
 const fold = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");

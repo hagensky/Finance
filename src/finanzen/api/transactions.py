@@ -44,7 +44,7 @@ class TransactionPatch(BaseModel):
 
 class CategoryIn(BaseModel):
     category_id: int | None
-    apply_similar: bool = False
+    apply_to: Literal["same", "payee"] | None = None  # auch für weitere: mit demselben Zweck oder alle desselben Empfängers
 
 
 class BulkIn(BaseModel):
@@ -281,12 +281,13 @@ def update_transaction(transaction_id: int, body: TransactionPatch, conn: Db) ->
 def set_category(transaction_id: int, body: CategoryIn, conn: Db) -> dict:
     require(conn, "transactions", transaction_id, "Umsatz")
     cleared = _set_category(conn, [transaction_id], body.category_id)
-    similar = review.similar(conn, transaction_id)
-    if body.apply_similar and similar:
-        review.copy_to_similar(conn, transaction_id, similar)
-        orders.split_mixed(conn, similar)
-        return {"ok": True, "similar": 0, "changed": len(similar)}
-    return {"ok": True, "similar": len(similar), "changed": cleared}
+    same, others = review.similar(conn, transaction_id)
+    if body.apply_to:
+        ids = same + others if body.apply_to == "payee" else same
+        return {"ok": True, "copied": len(ids), "undo": review.copy_to(conn, transaction_id, ids) if ids else None}
+    own = conn.execute(f"SELECT COUNT(*) FROM transactions WHERE category_source = 'manual' AND id IN ({','.join('?' * len(same + others))})",
+                       same + others).fetchone()[0]
+    return {"ok": True, "same": len(same), "payee": len(same) + len(others), "own": own, "changed": cleared}
 
 
 def _set_category(conn, ids: list[int], category_id: int | None) -> int:

@@ -17,6 +17,7 @@ from .learning import Payee, payee_of, signature
 ALWAYS, ONCE, ASK, LEARN = "always", "once", "ask", "learn"
 _KEPT_ANSWERS = 30
 _STATE = ("category_id", "category_source", "category_reason", "review", "auto_signal", "auto_category_id", "confirmed_at", "learn")
+_ANSWERS = "kind = 'answer' AND json_extract(changes, '$.copied') IS NULL"  # ohne das, was in der Liste der Umsätze übernommen wurde
 _OPEN = """SELECT t.*, a.name AS account_name FROM transactions t JOIN accounts a ON a.id = t.account_id
             WHERE t.review <> 0 AND t.excluded = 0
               AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)
@@ -62,35 +63,42 @@ def _drop_contradicted(conn: sqlite3.Connection, ids: list[int], category_id: in
                 conn.execute("DELETE FROM payee_choices WHERE payee_key = ? AND incoming = ?", key)
 
 
-def similar(conn: sqlite3.Connection, tx_id: int) -> list[int]:
-    """Weitere Umsätze desselben Empfängers mit demselben Zweck oder seiner Filialen, für die eine neue Zuordnung ebenfalls gelten könnte."""
-    tx = dict(conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone())
+def similar(conn: sqlite3.Connection, tx_id: int) -> tuple[list[int], list[int]]:
+    """Weitere Umsätze, für die eine neue Zuordnung ebenfalls gelten könnte. Der Benutzer entscheidet, ob sie es soll.
+
+    Zuerst die desselben Empfängers mit demselben Zweck und die seiner Filialen, dann die übrigen desselben Empfängers.
+    Auch von Hand oder durch eine Regel Zugeordnetes gehört dazu. Aufgeteiltes nicht, erkannte Umbuchungen nur, wenn sie welche bleiben.
+    """
+    tx = dict(conn.execute("SELECT t.*, c.kind AS category_kind FROM transactions t LEFT JOIN categories c ON c.id = t.category_id "
+                           "WHERE t.id = ?", (tx_id,)).fetchone())
     payee = payee_of(tx)
     if not payee.key or tx["category_id"] is None:
-        return []
+        return [], []
     first, purpose = payee.key.split()[0], signature(tx, payee)
     categorizer = Categorizer(conn)
-    result = []
+    same, others = [], []
     for row in conn.execute(
-        """SELECT * FROM transactions WHERE (amount_cents > 0) = ? AND id <> ? AND COALESCE(category_id, 0) <> ?
-              AND COALESCE(category_source, '') NOT IN ('manual', 'transfer', 'rule')""",
-            (tx["amount_cents"] > 0, tx_id, tx["category_id"])):
+        """SELECT * FROM transactions t WHERE (amount_cents > 0) = ? AND id <> ? AND COALESCE(category_id, 0) <> ?
+              AND (? = 'transfer' OR transfer_peer_id IS NULL AND COALESCE(category_source, '') <> 'transfer')
+              AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)""",
+            (tx["amount_cents"] > 0, tx_id, tx["category_id"], tx["category_kind"])):
         other = payee_of(dict(row))
-        if other.key == payee.key and not payee.vague:
-            if signature(dict(row), other) == purpose:
-                result.append(row["id"])
-        elif other.key.split()[:1] == [first]:
+        if other.key == payee.key:
+            if signature(dict(row), other) == purpose and (purpose or not payee.vague):
+                same.append(row["id"])
+            elif not payee.vague:
+                others.append(row["id"])
+        elif other.key.split()[:1] == [first] and row["category_source"] not in ("manual", "rule", "transfer"):
             decision = categorizer.by_experience(dict(row))
             if decision.signal == "branch" and decision.category_id == tx["category_id"]:
-                result.append(row["id"])
-    return result
+                same.append(row["id"])
+    return same, others
 
 
-def copy_to_similar(conn: sqlite3.Connection, tx_id: int, others: list[int]) -> None:
-    tx = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
-    reason = f"Wie deine Zuordnung bei „{payee_of(dict(tx)).name}“"
-    conn.executemany("UPDATE transactions SET category_id = ?, category_source = 'learned', category_reason = ?, review = 0 WHERE id = ?",
-                     [(tx["category_id"], reason, i) for i in others])
+def copy_to(conn: sqlite3.Connection, tx_id: int, ids: list[int]) -> int:
+    """Zuordnung eines Umsatzes auf ausdrücklichen Wunsch für weitere übernehmen. Liefert die Nummer für `undo_answer`."""
+    category_id = conn.execute("SELECT category_id FROM transactions WHERE id = ?", (tx_id,)).fetchone()[0]
+    return _answer(conn, ids, category_id, None, None)[1]
 
 
 # --- Fragen -----------------------------------------------------------------------------------------
@@ -158,7 +166,7 @@ def questions(conn: sqlite3.Connection, limit: int = 100, propose: Callable[[lis
         "new_count": sum(g[0]["review"] == 1 for g in groups),
         "older_count": sum(g[0]["review"] == 2 for g in groups),
         "statistics": statistics(conn),
-        "undo": conn.execute("SELECT EXISTS (SELECT 1 FROM assignment_log WHERE kind = 'answer')").fetchone()[0] == 1,
+        "undo": conn.execute(f"SELECT EXISTS (SELECT 1 FROM assignment_log WHERE {_ANSWERS})").fetchone()[0] == 1,
     }
 
 
@@ -190,23 +198,29 @@ def answer(conn: sqlite3.Connection, ids: list[int], category_id: int, mode: str
 
     `created`: eigens dafür angelegte Kategorie, die beim Zurücknehmen wieder verschwindet.
     """
+    return _answer(conn, ids, category_id, mode, created)[0]
+
+
+def _answer(conn: sqlite3.Connection, ids: list[int], category_id: int, mode: str | None, created: int | None) -> tuple[int, int]:
+    """Zuordnen und den Stand davor festhalten. Ohne `mode` bleibt, was zum Empfänger festgelegt ist, solange es nicht widerspricht."""
     affected = list({*ids, *(r[0] for r in conn.execute("SELECT id FROM transactions WHERE review <> 0"))})
     before = states(conn, affected)
     payees = {(p.key, int(tx["amount_cents"] > 0)): p.name for i in ids
               for tx in conn.execute("SELECT * FROM transactions WHERE id = ?", (i,)) if (p := payee_of(dict(tx))).key and not p.vague}
     choices = [dict(r) for key in payees for r in conn.execute("SELECT * FROM payee_choices WHERE payee_key = ? AND incoming = ?", key)]
     assign(conn, ids, category_id, learn=mode != ONCE)
-    if mode != ONCE:
+    if mode not in (ONCE, None):
         for (key, incoming), name in payees.items():
             set_choice(conn, key, incoming, name, mode, category_id)
     cleared = reconsider(conn)
     after = states(conn, affected)
-    log(conn, "answer", None, {
+    log_id = log(conn, "answer", None, {
         "transactions": [[i, before[i], after[i]] for i in affected if before[i] != after[i]],
-        "payees": [[*key] for key in payees], "choices": choices, "created": created})
+        "payees": [[*key] for key in payees], "choices": choices, "created": created,
+        **({"copied": True} if mode is None else {})})
     conn.execute("DELETE FROM assignment_log WHERE kind = 'answer' AND id NOT IN "
                  "(SELECT id FROM assignment_log WHERE kind = 'answer' ORDER BY id DESC LIMIT ?)", (_KEPT_ANSWERS,))
-    return len([i for i in cleared if i not in ids])
+    return len([i for i in cleared if i not in ids]), log_id
 
 
 def log(conn: sqlite3.Connection, kind: str, category_id: int | None, changes: dict) -> int:
@@ -231,9 +245,13 @@ def restore(conn: sqlite3.Connection, transactions: list) -> int:
     return count
 
 
-def undo_answer(conn: sqlite3.Connection) -> dict | None:
-    """Die letzte Antwort zurücknehmen und liefern, was sie geändert hatte. Mehrmals aufgerufen auch die davor."""
-    row = conn.execute("SELECT * FROM assignment_log WHERE kind = 'answer' ORDER BY id DESC LIMIT 1").fetchone()
+def undo_answer(conn: sqlite3.Connection, copy_id: int | None = None) -> dict | None:
+    """Die letzte Antwort zurücknehmen und liefern, was sie geändert hatte. Mehrmals aufgerufen auch die davor.
+
+    Mit `copy_id` stattdessen das, was `copy_to` übernommen hat.
+    """
+    row = conn.execute(f"SELECT * FROM assignment_log WHERE {_ANSWERS} ORDER BY id DESC LIMIT 1" if copy_id is None else
+                       "SELECT * FROM assignment_log WHERE id = :id AND json_extract(changes, '$.copied')", {"id": copy_id}).fetchone()
     if row is None:
         return None
     changes = json.loads(row["changes"])

@@ -129,7 +129,7 @@ def test_correction_covers_branches_in_other_towns(conn):
     first, other = book(conn, account, tx("2026-11-01", -20, "REWE Markt GmbH//Bonn"), tx("2026-11-02", -30, "REWE Markt GmbH//Koeln"))
     assert state(conn, first) == ("groceries", "keyword", 0)
     review.assign(conn, [first], category_id(conn, "hobby"))
-    assert review.similar(conn, first) == [other]
+    assert review.similar(conn, first) == ([other], [])
     [later] = book(conn, account, tx("2026-12-01", -25, "REWE Markt GmbH//Siegburg"))
     assert state(conn, later) == ("hobby", "learned", 0)
     assert row(conn, later)["category_reason"] == "Ähnlicher Empfänger wie „REWE Markt GmbH//Bonn“"
@@ -275,11 +275,48 @@ def test_part_of_a_question_can_be_answered(conn):
     assert question["ids"] == [ids[2], ids[1]]
 
 
-def test_similar_ones_in_the_list_have_the_same_purpose(conn):
-    first, same, _, _ = book(conn, make_account(conn), tx("2026-11-01", -90, "Erika Beispiel", "Anteil Ausflug"), tx("2026-12-01", -80, "Erika Beispiel", "Anteil Ausflug 2"),
+def test_list_offers_same_purpose_and_whole_payee_separately(conn):
+    first, same, *others = book(conn, make_account(conn), tx("2026-11-01", -90, "Erika Beispiel", "Anteil Ausflug"), tx("2026-12-01", -80, "Erika Beispiel", "Anteil Ausflug 2"),
                              tx("2026-12-02", -70, "Erika Beispiel", "Geschenk Elvira"), tx("2026-12-03", -60, "Erika Beispiel"))
     review.assign(conn, [first], category_id(conn, "travel"))
-    assert review.similar(conn, first) == [same]
+    assert review.similar(conn, first) == ([same], others)
+
+
+def test_answered_questions_and_rules_are_offered_too(conn):
+    ids = book(conn, make_account(conn), *(tx(f"2026-11-0{d}", -10 * d, "Hof Birkental") for d in (1, 2, 3, 4)))
+    review.answer(conn, ids, category_id(conn, "groceries"), "always")
+    conn.execute("UPDATE transactions SET category_source = 'rule' WHERE id = ?", (ids[3],))
+    review.assign(conn, ids[:1], category_id(conn, "gifts"))
+    assert review.similar(conn, ids[0]) == (ids[1:], [])
+    undo = review.copy_to(conn, ids[0], ids[1:])
+    assert {state(conn, i) for i in ids} == {("gifts", "manual", 0)}
+    assert review.similar(conn, ids[0]) == ([], [])
+    # Übernommenes ist keine Antwort auf eine Frage: „Letzte Antwort zurücknehmen“ überspringt es.
+    assert review.undo_answer(conn, undo) is not None
+    assert [state(conn, i)[:2] for i in ids] == [("gifts", "manual"), ("groceries", "manual"), ("groceries", "manual"), ("groceries", "rule")]
+    undo = review.copy_to(conn, ids[0], ids[1:])
+    assert review.undo_answer(conn)["choices"] == []  # die Antwort von oben
+    assert review.undo_answer(conn) is None
+    assert {state(conn, i)[0] for i in ids} == {"gifts"}
+
+
+def test_offer_leaves_split_and_transferred_ones_alone(conn):
+    first, split, moved, plain = book(conn, make_account(conn), *(tx(f"2026-11-0{d}", -10 * d, "Hof Birkental") for d in (1, 2, 3, 4)))
+    conn.execute("INSERT INTO transaction_splits(transaction_id, category_id, amount_cents, note) VALUES (?, NULL, -2000, '')", (split,))
+    conn.execute("UPDATE transactions SET category_id = ?, category_source = 'transfer' WHERE id = ?", (category_id(conn, "transfer"), moved))
+    review.assign(conn, [first], category_id(conn, "gifts"))
+    assert review.similar(conn, first) == ([plain], [])
+    review.assign(conn, [first], category_id(conn, "saving"))  # bleibt eine Umbuchung
+    assert review.similar(conn, first) == ([moved, plain], [])
+
+
+def test_unknown_shop_is_only_offered_with_the_same_purpose(conn):
+    paypal = "PayPal Europe S.a.r.l."
+    first, same, _, bare, _ = book(conn, make_account(conn), tx("2026-11-01", -90, paypal, "PP.1.PP Klangbude"), tx("2026-11-02", -9, paypal, "PP.1.PP Klangbude"),
+                                   tx("2026-11-03", -8, paypal, "PP.1.PP Moosgarten"), tx("2026-11-04", -7, paypal, "PP.1.PP"), tx("2026-11-05", -6, paypal, "PP.1.PP"))
+    review.assign(conn, [first, bare], category_id(conn, "gifts"))
+    assert review.similar(conn, first) == ([same], [])
+    assert review.similar(conn, bare) == ([], [])
 
 
 def test_unknown_shop_can_only_be_answered_once(conn):

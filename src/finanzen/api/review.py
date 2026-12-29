@@ -94,6 +94,13 @@ def undo(conn: Db) -> dict:
     return {"ok": True}
 
 
+@router.post("/review/undo/{copy_id}")
+def undo_copy(copy_id: int, conn: Db) -> dict:
+    if review.undo_answer(conn, copy_id) is None:
+        raise HTTPException(409, "Das lässt sich nicht mehr zurücknehmen.")
+    return {"ok": True}
+
+
 @router.post("/review/older")
 def older(body: OlderIn, conn: Db) -> dict:
     return {"found": review.show_older(conn, body.active)}

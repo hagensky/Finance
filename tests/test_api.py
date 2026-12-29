@@ -255,12 +255,18 @@ def test_categorise_and_apply_to_similar(client):
     assert client.get("/api/accounts").json()[0]["balance_cents"] == 8_500
     target = category(client, "groceries")
     # Die beiden anderen waren noch offen, eine Antwort klärt sie mit.
-    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": target}).json() == {"ok": True, "similar": 0, "changed": 2}
+    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": target}).json() == {
+        "ok": True, "same": 0, "payee": 0, "own": 0, "changed": 2}
     assert {i["category_id"] for i in client.get("/api/transactions").json()["items"]} == {target}
     other = category(client, "bakery")
-    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": other}).json() == {"ok": True, "similar": 2, "changed": 0}
-    client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": other, "apply_similar": True})
+    assert client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": other}).json() == {
+        "ok": True, "same": 2, "payee": 2, "own": 0, "changed": 0}
+    result = client.put(f"/api/transactions/{ids[0]}/category", json={"category_id": other, "apply_to": "same"}).json()
+    assert result["copied"] == 2
     assert {i["category_id"] for i in client.get("/api/transactions").json()["items"]} == {other}
+    assert client.post(f"/api/review/undo/{result['undo']}").json() == {"ok": True}
+    assert {i["id"]: i["category_id"] for i in client.get("/api/transactions").json()["items"]} == {ids[0]: other, ids[1]: target, ids[2]: target}
+    assert client.post(f"/api/review/undo/{result['undo']}").status_code == 409
 
 
 def test_splits_must_add_up(filled):

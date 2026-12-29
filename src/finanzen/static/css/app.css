@@ -177,6 +177,8 @@ main { padding: 26px 30px 60px; max-width: 1480px; width: 100%; margin: 0 auto; 
 .toasts { position: fixed; right: 20px; bottom: 20px; display: grid; gap: 8px; z-index: 50; }
 .toast { display: flex; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 9px; padding: 9px 10px 9px 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); max-width: 460px; }
 .toast .icon { color: var(--good-text); } .toast.error .icon { color: var(--critical); } .toast button .icon { color: inherit; }
+.toast-text { flex: 1; display: flex; flex-wrap: wrap; gap: 4px 16px; } .toast-text > button { text-align: left; }
+dialog.side .toasts { bottom: 72px; }
 
 /* --- Tabellen ------------------------------------------------------------------------------------ */
 table { border-collapse: collapse; width: 100%; }

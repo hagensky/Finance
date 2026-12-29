@@ -34,26 +34,29 @@ export function Transactions({ params }) {
   const { data, error, loading, reload } = useApi(filter && `/transactions${query({ ...filter, sort, limit: LIMIT, offset: page * LIMIT })}`);
   const refresh = () => Promise.all([reload(), reloadStore()]);
 
-  const setCategory = async (tx, id) => {
-    try {
-      const result = await api(`/transactions/${tx.id}/category`, { method: "PUT", body: { category_id: id } });
-      setOpen((current) => (current?.id === tx.id ? { ...current, category_id: id, category_source: id ? "manual" : null, category_reason: "", review: 0 } : current));
-      await refresh();
-      const name = categories.find((c) => c.id === id)?.name;
-      if (result.similar) {
-        toast(`„${txName(tx)}“ steht jetzt unter ${name}.`, {
-          action: {
-            label: `Auf ${count(result.similar, "ähnlichen Umsatz", "ähnliche Umsätze")} anwenden`,
-            run: async () => {
-              const { changed } = await api(`/transactions/${tx.id}/category`, { method: "PUT", body: { category_id: id, apply_similar: true } });
-              await refresh();
-              toast(`${count(changed, "Umsatz", "Umsätze")} zugeordnet.`);
-            },
-          },
-        });
-      } else if (result.changed) toast(`„${txName(tx)}“ steht jetzt unter ${name}. ${count(result.changed, "offener Umsatz ist", "offene Umsätze sind")} damit auch geklärt.`);
-    } catch (e) { toast(e.message, { kind: "error" }); }
-  };
+  const act = async (run) => { try { await run(); } catch (e) { toast(e.message, { kind: "error" }); } };
+  const applyTo = (tx, id, scope) => act(async () => {
+    const { copied, undo } = await api(`/transactions/${tx.id}/category`, { method: "PUT", body: { category_id: id, apply_to: scope } });
+    await refresh();
+    toast(`${count(copied, "weiterer Umsatz", "weitere Umsätze")} zugeordnet.`, { topic: "category", action: undo && {
+      label: "Rückgängig", run: () => act(async () => { await api(`/review/undo/${undo}`, { method: "POST" }); await refresh(); toast("Zurückgenommen."); }) } });
+  });
+  const setCategory = (tx, id) => act(async () => {
+    const { same, payee, own, changed } = await api(`/transactions/${tx.id}/category`, { method: "PUT", body: { category_id: id } });
+    setOpen((current) => (current?.id === tx.id ? { ...current, category_id: id, category_source: id ? "manual" : null, category_reason: "", review: 0 } : current));
+    await refresh();
+    const name = categories.find((c) => c.id === id)?.name;
+    const text = [`„${txName(tx) || "Umsatz"}“ steht jetzt ${name ? `unter ${name}` : "ohne Kategorie da"}.`,
+      changed && `${count(changed, "offener Umsatz ist", "offene Umsätze sind")} damit auch geklärt.`,
+      own && `${own < payee ? `${own} der übrigen` : own === 1 ? "Den anderen" : "Die übrigen"} hast du selbst zugeordnet.`].filter(Boolean).join(" ");
+    const both = same && payee > same;
+    const actions = [
+      same && { label: both ? `Auf ${same} mit gleichem Zweck anwenden` : `Auf ${count(same, "ähnlichen Umsatz", "ähnliche Umsätze")} anwenden`, run: () => applyTo(tx, id, "same") },
+      payee > same && { label: both ? `Auf alle ${payee} dieses Empfängers anwenden` : `Auf ${count(payee, "weiteren Umsatz", "weitere Umsätze")} dieses Empfängers anwenden`,
+        run: () => applyTo(tx, id, "payee") },
+    ].filter(Boolean);
+    toast(text, { actions, topic: "category" });
+  });
   const choose = async (event, tx) => {
     const id = await pickCategory(event.currentTarget, tx.category_id, tx.amount_cents > 0 ? "income" : "expense");
     if (id !== undefined && id !== tx.category_id) setCategory(tx, id);
@@ -273,7 +276,7 @@ function Detail({ tx, onClose, refresh, setCategory }) {
       await api(`/transactions/${tx.id}`, { method: "DELETE" });
       onClose();
       await refresh();
-      toast("Umsatz gelöscht.");
+      toast("Umsatz gelöscht.", { topic: "category" });
     } catch (e) { toast(e.message, { kind: "error" }); }
   };
   const main = categories.find((c) => c.id === tx.category_id);
