@@ -21,6 +21,7 @@ Banken verlangen, dass sich jedes FinTS-Programm mit einer Nummer ausweist, auch
 - Das Passwort steht nur während des Abrufs im Arbeitsspeicher, auf Wunsch bis zum Beenden der Anwendung. Es wird nicht gespeichert und nicht protokolliert.
 - Gespeichert werden Anmeldename, Freigabeverfahren und der technische Verbindungszustand, alles in der verschlüsselten Datenbank auf dem eigenen Rechner.
 - Erlaubt sind nur Kontoliste, Kontostand, Umsätze und Depotbestand. Jeder andere Auftrag wird vor dem Senden abgelehnt.
+- Ob wirklich der Server der Bank antwortet, wird vor jeder Übertragung geprüft. Unter Windows gelten dafür dieselben Zertifikate wie im Browser.
 - Eine abgelehnte Anmeldung wird nicht wiederholt. Nach mehreren Fehlversuchen sperrt die Bank sonst den Zugang.
 
 ## Fehlersuche ohne Preisgabe von Daten

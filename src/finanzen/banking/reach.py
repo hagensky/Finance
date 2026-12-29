@@ -7,22 +7,49 @@ from __future__ import annotations
 
 import socket
 import ssl
+import sys
 from collections.abc import Iterator
 from urllib.parse import urljoin, urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
 from urllib3.exceptions import NameResolutionError
 
 _TIMEOUT_SECONDS = 60
 _LOOK_SECONDS = 10
-_EXPIRED, _NOT_YET_VALID, _WRONG_HOST = 10, 9, 62  # Prüfergebnisse von OpenSSL
+# Prüfergebnisse von OpenSSL und Windows
+_NOT_VALID_TODAY = (9, 10, 0x800B0101)
+_WRONG_HOST = (62, 64, 0x800B010F)
 _BLOCKED = (10013, 13, 1)  # Windows und Linux: Verbindung nicht erlaubt
+
+
+class _WindowsCertificates(HTTPAdapter):
+    """Prüft Zertifikate wie der Browser mit Windows und nur ersatzweise mit der mitgelieferten Liste.
+
+    Windows kennt auch Aussteller, die der Liste fehlen, und lädt ein Zwischenzertifikat nach, das der Server nicht mitschickt.
+    """
+
+    def _context(self) -> ssl.SSLContext:
+        import truststore
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, ssl_context=self._context(), **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        return super().proxy_manager_for(proxy, **{"ssl_context": self._context(), **kwargs})
 
 
 class Session(requests.Session):
     """Feste Zeitlimits und keine Weiterleitungen: die PIN geht nur an die eingetragene Adresse."""
 
     refusal: requests.Response | None = None  # letzte Antwort, falls sie ein Fehler war
+
+    def __init__(self) -> None:
+        super().__init__()
+        if sys.platform == "win32":
+            self.mount("https://", _WindowsCertificates())
 
     def request(self, method, url, **kwargs):
         kwargs.setdefault("timeout", _TIMEOUT_SECONDS)
@@ -99,9 +126,9 @@ def _untrusted(server: str, port: int, error: ssl.SSLCertVerificationError, repo
     issuer = _issuer(server, port)
     report = {"problem": "certificate", **report, "certificate": error.verify_message, "certificate_code": error.verify_code, "issuer": issuer}
     safe = "Finanzen hat die Verbindung deshalb abgebrochen, dein Passwort wurde nicht übertragen."
-    if error.verify_code in (_EXPIRED, _NOT_YET_VALID):
+    if error.verify_code in _NOT_VALID_TODAY:
         return f"Das Zertifikat von {server} ist heute nicht gültig. {safe} Prüfe Datum und Uhrzeit deines Rechners.", report
-    if error.verify_code == _WRONG_HOST:
+    if error.verify_code in _WRONG_HOST:
         return f"Unter {server} meldet sich ein anderer Server. {safe} Prüfe die Serveradresse.", report
     return (f"Die Verbindung zu {server} ist nicht sicher: Das Zertifikat stammt von einer unbekannten Stelle{f' („{issuer}“)' if issuer else ''}. "
             f"{safe} Meist prüft ein Virenschutz verschlüsselte Verbindungen mit. Nimm {server} dort von der Prüfung aus."), report

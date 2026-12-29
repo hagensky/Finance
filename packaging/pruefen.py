@@ -30,6 +30,17 @@ PASSWORD = "nur-zum-pruefen"  # noqa: S105
 WINDOWS = sys.platform == "win32"
 
 
+class Disturbed(BaseHTTPRequestHandler):
+    """Bankserver mit einer Störung."""
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_error(503)
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
 def wait_for(condition, seconds: float, what: str):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -345,18 +356,35 @@ class Check:
         self.done("Bankanbindung vollständig (Verbindungsaufbau ins Leere)")
         # Das Zertifikat hat ein unbekannter Aussteller. Es abzulehnen gelingt nur, wenn die Liste der anerkannten mitgeliefert ist.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(Path(__file__).parents[1] / "tests" / "unbekannter_aussteller.pem")
-        with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server:
+        certificate = Path(__file__).parents[1] / "tests" / "unbekannter_aussteller.pem"
+        context.load_cert_chain(certificate)
+        with HTTPServer(("127.0.0.1", 0), Disturbed) as server:
             server.socket = context.wrap_socket(server.socket, server_side=True)
             server.handle_error = lambda *_: None  # Der Blick auf das Zertifikat endet ohne Anfrage.
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            answer = failed_sync(f"https://127.0.0.1:{server.server_port}/")
+            address = f"https://localhost:{server.server_port}/"
+            unknown = failed_sync(address)
+            known = self.trusting(certificate, lambda: failed_sync(address)) if WINDOWS and os.environ.get("CI") else None
             server.shutdown()
-        assert "unbekannten Stelle („Erfundener Virenschutz“)" in answer, answer
-        self.done("Verschlüsselung prüft Zertifikate")
+        assert "unbekannten Stelle („Erfundener Virenschutz“)" in unknown, unknown
+        self.done("Unbekanntes Zertifikat abgelehnt")
+        if known:
+            assert "Störung (Fehler 503)" in known, known
+            self.done("Zertifikat angenommen, das Windows kennt")
         page.goto(page.url.split("#")[0] + "#/")
         expect(page.get_by_text("Gesamtvermögen")).to_be_visible()
         self.picture("uebersicht", page)
+
+    def trusting(self, certificate: Path, action):
+        """Nur auf dem Prüfrechner: Der Aussteller gilt für Windows vorübergehend als anerkannt, wie bei einem Virenschutz."""
+        text = certificate.read_text(encoding="utf-8")
+        plain = self.data.parent / "aussteller.cer"
+        plain.write_bytes(ssl.PEM_cert_to_DER_cert(text[text.index("-----BEGIN CERTIFICATE"):]))
+        subprocess.run(["certutil", "-f", "-addstore", "Root", str(plain)], check=True, capture_output=True)  # noqa: S603, S607
+        try:
+            return action()
+        finally:
+            subprocess.run(["certutil", "-delstore", "Root", "Erfundener Virenschutz"], check=True, capture_output=True)  # noqa: S603, S607
 
     def quit(self, page: Page) -> None:
         page.get_by_role("button", name="Beenden").click()

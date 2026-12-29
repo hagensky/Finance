@@ -15,6 +15,8 @@ dependencies = [
     # Verschlüsselung: Datenbank (SQLCipher) und Einpacken des Datenschlüssels (libsodium).
     "sqlcipher3>=0.6.5,<0.8",
     "pynacl>=1.6.2,<2",
+    # Zertifikate des Bankservers prüft Windows, wie im Browser.
+    "truststore>=0.10.4 ; sys_platform == 'win32'",
 ]
 
 [project.scripts]
