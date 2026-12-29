@@ -12,10 +12,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
@@ -321,19 +324,36 @@ class Check:
         for _ in range(10):
             api("GET", "/dashboard")
         self.done(f"Übersicht lädt in {(time.monotonic() - before) * 100:.0f} ms")
-        # Port 9 nimmt niemand an: Die Meldung zeigt, dass die Bankanbindung bis zum Verbindungsaufbau kommt.
-        connection = api("POST", "/bank/connections", {"name": "Prüfung", "login_name": "erfunden", "url": "https://127.0.0.1:9/"})
         api("PUT", "/settings", {"fints_product_id": "ERFUNDEN"})
-        session = api("POST", f"/bank/connections/{connection['id']}/sync", {"pin": "erfunden"})
-        state = {}
 
-        def answered():
-            state.update(api("GET", f"/bank/sync/{session['id']}"))
-            return state["status"] not in ("running", "starting")
+        def failed_sync(url: str) -> str:
+            connection = api("POST", "/bank/connections", {"name": "Prüfung", "login_name": "erfunden", "url": url})
+            session, state = api("POST", f"/bank/connections/{connection['id']}/sync", {"pin": "erfunden"}), {}
 
-        wait_for(answered, 60, "Bankabruf hängt")
-        assert "nicht erreichbar" in json.dumps(state, ensure_ascii=False), state
+            def answered():
+                state.update(api("GET", f"/bank/sync/{session['id']}"))
+                return state["status"] not in ("running", "starting")
+
+            wait_for(answered, 60, "Bankabruf hängt")
+            report = api("GET", f"/bank/connections/{connection['id']}/diagnostics")
+            api("DELETE", f"/bank/connections/{connection['id']}")
+            return json.dumps([state, report], ensure_ascii=False)
+
+        # Port 9 nimmt niemand an: Die Meldung zeigt, dass die Bankanbindung bis zum Verbindungsaufbau kommt.
+        answer = failed_sync("https://127.0.0.1:9/")
+        assert "nicht erreichbar" in answer, answer
         self.done("Bankanbindung vollständig (Verbindungsaufbau ins Leere)")
+        # Das Zertifikat hat ein unbekannter Aussteller. Es abzulehnen gelingt nur, wenn die Liste der anerkannten mitgeliefert ist.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(Path(__file__).parents[1] / "tests" / "unbekannter_aussteller.pem")
+        with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as server:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            server.handle_error = lambda *_: None  # Der Blick auf das Zertifikat endet ohne Anfrage.
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            answer = failed_sync(f"https://127.0.0.1:{server.server_port}/")
+            server.shutdown()
+        assert "unbekannten Stelle („Erfundener Virenschutz“)" in answer, answer
+        self.done("Verschlüsselung prüft Zertifikate")
         page.goto(page.url.split("#")[0] + "#/")
         expect(page.get_by_text("Gesamtvermögen")).to_be_visible()
         self.picture("uebersicht", page)

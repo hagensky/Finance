@@ -15,7 +15,6 @@ import re
 from datetime import date
 from urllib.parse import urlparse
 
-import requests
 from fints.client import FinTS3PinTanClient, FinTSOperations, NeedTANResponse
 from fints.exceptions import (
     FinTSClientPINError,
@@ -35,6 +34,7 @@ from ..importers.camt import parse_bytes as parse_camt
 from ..importers.mt535 import parse_positions
 from ..importers.mt940 import parse_transactions as parse_mt940
 from ..money import to_cents
+from . import reach
 from .base import (
     BankError,
     Challenge,
@@ -53,20 +53,10 @@ for _name in ("fints", "mt940"):
 DKB = {"bank_code": "12030000", "url": "https://fints.dkb.de/fints", "name": "DKB"}
 
 _READ_ONLY_SEGMENTS = frozenset({"HKSPA", "HKSAL", "HKKAZ", "HKCAZ", "HKWPD"})
-_TIMEOUT_SECONDS = 60
 
 # Kontoart laut FinTS-Spezifikation (Zehnerstelle) → Kontotyp der Anwendung
 _ACCOUNT_TYPES = {0: "giro", 1: "savings", 2: "savings", 3: "depot", 4: "loan", 5: "credit_card", 6: "depot",
                   7: "savings"}
-
-
-class _Session(requests.Session):
-    """Feste Zeitlimits und keine Weiterleitungen: die PIN geht nur an die eingetragene Adresse."""
-
-    def request(self, method, url, **kwargs):
-        kwargs.setdefault("timeout", _TIMEOUT_SECONDS)
-        kwargs["allow_redirects"] = False
-        return super().request(method, url, **kwargs)
 
 
 class ReadOnlyClient(FinTS3PinTanClient):
@@ -75,7 +65,7 @@ class ReadOnlyClient(FinTS3PinTanClient):
     def __init__(self, *args, **kwargs):
         self.response_log: list[tuple[str, str]] = []
         super().__init__(*args, **kwargs)
-        self.connection.session = _Session()
+        self.connection.session = reach.Session()
 
     def _process_response(self, dialog, segment, response):
         self.response_log.append((response.code, response.text or ""))
@@ -165,7 +155,9 @@ class FinTSConnector:
                 "Der Zugang ist bei der Bank vorläufig gesperrt. Bitte im Online-Banking entsperren.", forget_pin=True
             ) from exc
         except FinTSConnectionError as exc:
-            raise BankError("Der Bankserver ist nicht erreichbar. Bitte Internetverbindung und Adresse prüfen.") from exc
+            message, self.diagnostics["connection"] = reach.explain(
+                exc, self.settings.url, client.connection.session.refusal if client else None)
+            raise BankError(message) from exc
         except FinTSError as exc:
             raise BankError(f"Die Bank hat den Abruf nicht ausgeführt.{self._bank_says(client)}") from exc
         except (BankError, SyncCancelled):

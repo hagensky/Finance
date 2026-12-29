@@ -126,6 +126,7 @@ export const TOPICS = [
       { list: [
         "Anmeldung abgelehnt: Prüfe erst im Browser, ob du dich bei der Bank anmelden kannst. Versuche es nicht mehrfach, sonst sperrt die Bank den Zugang.",
         "Registrierungsnummer unbekannt: Auf Tippfehler prüfen. Neue Nummern kennen die Banken manchmal erst nach einigen Tagen.",
+        "Bankserver nicht erreichbar oder Verbindung nicht sicher: Die Meldung nennt den Grund. Oft steckt ein Virenschutz oder eine Firewall dahinter, manchmal eine Störung der Bank. Dann hilft es, später noch einmal abzurufen.",
         "Keine Freigabe in der App: Banking-App öffnen und nach offenen Aufträgen sehen. Nach einem Handywechsel hilft *Verfahren zurücksetzen*.",
         "Ein Konto fehlt: Die Bank gibt vielleicht nicht jedes Konto frei. Lies seine Umsätze als Datei ein.",
         "Hinweis auf eine Lücke: Zwischen zwei Kontoständen fehlen Umsätze. Eine Datei für diesen Zeitraum schließt sie.",

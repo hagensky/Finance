@@ -25,4 +25,4 @@ Banken verlangen, dass sich jedes FinTS-Programm mit einer Nummer ausweist, auch
 
 ## Fehlersuche ohne Preisgabe von Daten
 
-Der **Diagnosebericht** auf der Seite „Bankverbindung“ enthält Rückmeldecodes, Freigabeverfahren und Fähigkeiten des Bankservers, aber keine Kontonummern, Namen, Beträge oder Umsätze. Er genügt zur Fehlersuche, auch durch Claude. Passwort, TAN, Kontoauszüge und die Datenbank gehören nicht dazu.
+Der **Diagnosebericht** auf der Seite „Bankverbindung“ enthält Rückmeldecodes, Freigabeverfahren und Fähigkeiten des Bankservers und bei Verbindungsproblemen deren Ursache, aber keine Kontonummern, Namen, Beträge oder Umsätze. Er genügt zur Fehlersuche, auch durch Claude. Passwort, TAN, Kontoauszüge und die Datenbank gehören nicht dazu.

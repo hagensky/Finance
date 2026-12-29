@@ -1,8 +1,14 @@
 import json
+import socket
 import sqlite3
+import ssl
+import threading
 import time
+from contextlib import contextmanager
 from datetime import date, timedelta
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import fake_bank
 import pytest
@@ -181,10 +187,107 @@ def test_requires_https_and_product_id():
         FinTSConnector(ConnectionSettings("12030000", "https://bank.example/fints", "a", "b"))
 
 
-def test_unreachable_bank():
-    with pytest.raises(BankError, match="nicht erreichbar"):
-        FinTSConnector(ConnectionSettings("12030000", "http://127.0.0.1:9/fints", "a", "b", product_id="x")).fetch(
-            Autopilot(), date(2026, 12, 1))
+def _failed_connection(url):
+    """Meldung und Bericht eines Abrufs, der schon an der Verbindung scheitert."""
+    connector = FinTSConnector(ConnectionSettings("12030000", url, "beispielnutzer", "geheim-pin", product_id="TESTPRODUKT"))
+    with pytest.raises(BankError) as failure:
+        connector.fetch(Autopilot(), date(2026, 12, 1))
+    assert not failure.value.forget_pin
+    assert not any(secret in json.dumps(connector.diagnostics) for secret in ("beispielnutzer", "geheim-pin", "TESTPRODUKT"))
+    return str(failure.value), connector.diagnostics["connection"]
+
+
+@pytest.fixture
+def no_proxy(monkeypatch):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
+
+def _raise(error):
+    def fail(*_args, **_kwargs):
+        raise error
+    return fail
+
+
+def test_unreachable_bank_names_the_reason(no_proxy, monkeypatch):
+    message, report = _failed_connection("http://127.0.0.1:9/fints")
+    assert "nicht erreichbar" in message and "nimmt gerade keine Verbindung an" in message
+    assert (report["problem"], report["server"], report["errors"][-1]) == ("refused", "127.0.0.1", "ConnectionRefusedError")
+    monkeypatch.setattr("socket.getaddrinfo", _raise(socket.gaierror(11001, "getaddrinfo failed")))
+    message, report = _failed_connection("https://bank.invalid/fints")
+    assert "bank.invalid wurde nicht gefunden" in message
+    assert (report["problem"], report["error_number"]) == ("name", 11001)
+
+
+@pytest.mark.parametrize("error, problem", [
+    (PermissionError(13, "WinError 10013"), "blocked"), (TimeoutError("timed out"), "timeout"), (ConnectionResetError(10054, "reset"), "aborted"),
+    (ssl.SSLEOFError(8, "EOF"), "tls"), (OSError(10051, "unreachable"), "other")])
+def test_connection_problems_are_told_apart(no_proxy, monkeypatch, error, problem):
+    monkeypatch.setattr("urllib3.util.connection.create_connection", _raise(error))
+    message, report = _failed_connection("https://bank.invalid/fints")
+    assert message.startswith("Der Bankserver ist nicht erreichbar. ")
+    assert report["problem"] == problem
+
+
+def test_broken_proxy_is_named(no_proxy, monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    message, report = _failed_connection("https://bank.invalid/fints")
+    assert report["problem"] == "proxy" and "Proxyserver" in message
+
+
+@contextmanager
+def _server(status=200, location=None, certificate=None):
+    class Handler(BaseHTTPRequestHandler):
+        server_version, sys_version = "Testserver", ""
+
+        def do_POST(self):
+            requests.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(status)
+            if location:
+                self.send_header("Location", location)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    requests = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.handle_error = lambda *_: None  # Der Blick auf das Zertifikat endet ohne Anfrage.
+    if certificate:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        yield f"{'https' if certificate else 'http'}://127.0.0.1:{server.server_port}/fints", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("status, text", [(503, "Störung (Fehler 503)"), (403, "lehnt die Anfrage aber ab (Fehler 403)")])
+def test_bank_answers_with_an_error(status, text):
+    with _server(status) as (url, _):
+        message, report = _failed_connection(url)
+    assert text in message and "nicht erreichbar" not in message
+    assert (report["problem"], report["http_status"]) == ("http", status) and report["answered_by"] == "Testserver"
+
+
+def test_moved_bank_server_is_not_followed():
+    with _server() as (elsewhere, requests), _server(302, f"{elsewhere}/neu?sitzung=1") as (url, _):
+        message, report = _failed_connection(url)
+        assert not requests
+    assert f"andere Adresse ({report['redirect_to']})" in message and "sitzung" not in message
+    assert report["redirect_to"].endswith("/fints/neu")
+
+
+def test_unknown_certificate_is_refused_and_its_issuer_named():
+    with _server(certificate=Path(__file__).with_name("unbekannter_aussteller.pem")) as (url, requests):
+        message, report = _failed_connection(url)
+    assert not requests  # nichts übertragen
+    assert "Stelle („Erfundener Virenschutz“)" in message and "Virenschutz verschlüsselte Verbindungen" in message
+    assert (report["problem"], report["issuer"]) == ("certificate", "Erfundener Virenschutz")
 
 
 def _wait(client, session_id, statuses):
