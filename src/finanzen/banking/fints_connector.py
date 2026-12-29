@@ -59,6 +59,9 @@ _ACCOUNT_TYPES = {0: "giro", 1: "savings", 2: "savings", 3: "depot", 4: "loan", 
                   7: "savings"}
 
 
+_ABORTED, _NOT_REGISTERED = "9800", "9078"  # Rückmeldecodes: Dialog abgebrochen, FinTS-Produkt nicht registriert
+
+
 class ReadOnlyClient(FinTS3PinTanClient):
     """python-fints-Client, der nur lesen kann und Rückmeldecodes für die Diagnose sammelt."""
 
@@ -157,13 +160,18 @@ class FinTSConnector:
         except FinTSConnectionError as exc:
             message, self.diagnostics["connection"] = reach.explain(
                 exc, self.settings.url, client.connection.session.refusal if client else None)
+            if self._bank_said(client, _ABORTED):
+                # Danach weist der Server alles Weitere ab, auch das Abmelden. Der Grund steht in der Meldung davor.
+                message = self._declined(client)
             raise BankError(message) from exc
         except FinTSError as exc:
-            raise BankError(f"Die Bank hat den Abruf nicht ausgeführt.{self._bank_says(client)}") from exc
+            raise BankError(self._declined(client)) from exc
         except (BankError, SyncCancelled):
             raise
         except Exception as exc:
             self.diagnostics["exception"] = type(exc).__name__
+            if self._bank_said(client, _ABORTED):
+                raise BankError(self._declined(client)) from exc
             raise BankError(
                 f"Unerwartete Antwort der Bank ({type(exc).__name__}).{self._bank_says(client)} "
                 "Der Diagnosebericht hilft bei der Fehlersuche und enthält keine Kontodaten."
@@ -349,7 +357,20 @@ class FinTSConnector:
             if secret:
                 text = text.replace(secret, "…")
         text = re.sub(r"\b[A-Z]{2}\d{2}[A-Z0-9 ]{10,}\b", "…", text)
+        text = re.sub(r"\s*[\x00-\x1f]+\s*", " – ", text)  # Die DKB schickt statt des Gedankenstrichs ein Steuerzeichen.
         return re.sub(r"\d{5,}", "…", text)
+
+    @staticmethod
+    def _bank_said(client: ReadOnlyClient | None, wanted: str) -> bool:
+        return client is not None and any(code == wanted for code, _ in client.response_log)
+
+    def _declined(self, client: ReadOnlyClient | None) -> str:
+        """Die Bank ist erreichbar, führt den Abruf aber nicht aus."""
+        reason = "Die Bank hat den Abruf nicht ausgeführt."
+        if self._bank_said(client, _NOT_REGISTERED):
+            reason = ("Die Bank kennt deine Registrierungsnummer noch nicht. Prüfe sie auf Tippfehler. Stimmt sie, versuche es in einigen "
+                      "Tagen noch einmal: Neue Nummern kennen die Banken manchmal nicht sofort.")
+        return reason + self._bank_says(client)
 
     def _bank_says(self, client: ReadOnlyClient | None) -> str:
         """Letzte Fehlermeldung der Bank, ohne Kennungen."""

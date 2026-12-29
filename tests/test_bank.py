@@ -187,6 +187,22 @@ def test_requires_https_and_product_id():
         FinTSConnector(ConnectionSettings("12030000", "https://bank.example/fints", "a", "b"))
 
 
+@pytest.mark.parametrize("known", [False, True])  # erster Abruf und spätere gehen verschieden vor
+@pytest.mark.parametrize("code, reason, text", [
+    ("9078", "FinTS-Produkt ist nicht registriert.", "Die Bank kennt deine Registrierungsnummer noch nicht."),
+    ("9999", "Wartungsarbeiten.", "Die Bank hat den Abruf nicht ausgeführt.")])
+def test_reason_of_the_bank_wins_over_the_errors_that_follow(bank, known, code, reason, text):
+    state = FinTSConnector(settings(bank)).fetch(Autopilot(), date(2026, 12, 1)).client_state if known else None
+    bank.refusal = f"9800::Dialog abgebrochen.+{code}::Dialog abgebrochen \x13 {reason}+3079::Bitte wenden Sie sich an den Hersteller."
+    connector = FinTSConnector(settings(bank, client_state=state, tan_mechanism="940" if known else None))
+    with pytest.raises(BankError) as failure:
+        connector.fetch(Autopilot(), date(2026, 12, 1))
+    message = str(failure.value)
+    assert message.startswith(text) and message.endswith(f"Meldung der Bank: Dialog abgebrochen – {reason} ({code}).")
+    assert "Serveradresse" not in message and not failure.value.forget_pin
+    assert connector.diagnostics["connection"]["http_status"] == 400
+
+
 def _failed_connection(url):
     """Meldung und Bericht eines Abrufs, der schon an der Verbindung scheitert."""
     connector = FinTSConnector(ConnectionSettings("12030000", url, "beispielnutzer", "geheim-pin", product_id="TESTPRODUKT"))

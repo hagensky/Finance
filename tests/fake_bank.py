@@ -69,6 +69,7 @@ MUSTER ANLEIHE 26/36
 class FakeBank:
     """`approve_after` = Zahl der Statusabfragen, bis die Freigabe in der App als erteilt gilt.
 
+    `refusal` = Rückmeldungen, mit denen die Bank jede Anmeldung abbricht. Danach antwortet sie wie die DKB nur noch mit Fehler 400.
     `depot` = Antwort auf die Depotabfrage, ohne Angabe gibt es kein Depot. `depot_tan`: Sie braucht eine eigene Freigabe.
     """
 
@@ -76,6 +77,7 @@ class FakeBank:
                  depot_tan: bool = False) -> None:
         self.depot, self.depot_tan, self.pending = depot, depot_tan, ""
         self.approve_after = approve_after
+        self.refusal = ""
         self.methods = methods
         self.polls = 0
         self.requests: list[bytes] = []
@@ -86,6 +88,8 @@ class FakeBank:
             def do_POST(self):
                 message = base64.b64decode(self.rfile.read(int(self.headers["Content-Length"])))
                 bank.requests.append(message)
+                if bank.refusal and b"+300+0+" not in message[:60]:
+                    return self.send_error(400)
                 payload = base64.b64encode(bank.answer(message))
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(payload)))
@@ -123,6 +127,8 @@ class FakeBank:
         return reply.render_bytes()
 
     def body(self, message: bytes) -> bytes:
+        if self.refusal:
+            return f"HIRMG::2+{self.refusal}'".encode("iso-8859-1")
         pin = re.search(rb"HNSHA:\d+:\d+\+[^+]*\+[^+]*\+([^:+']+)", message)
         if not pin or pin.group(1).decode() != PIN:
             return "HIRMG::2+9050::Teilweise fehlerhaft+9931::Anmeldename oder PIN ist falsch'".encode("iso-8859-1")
