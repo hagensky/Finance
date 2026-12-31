@@ -161,7 +161,8 @@ _FROM = """FROM transactions t
            LEFT JOIN accounts pa ON pa.id = peer.account_id
            LEFT JOIN recurring r ON r.id = t.recurring_id"""
 _SELECT = """SELECT t.*, a.name AS account_name, a.type AS account_type, c.name AS category_name, c.kind AS category_kind,
-                    p.name AS parent_name, pa.name AS peer_account_name, r.name AS recurring_name"""
+                    p.name AS parent_name, pa.name AS peer_account_name, r.name AS recurring_name,
+                    COALESCE(r.interval = 'once', 0) AS planned"""
 _NAME = "CASE WHEN t.merchant <> '' THEN t.merchant ELSE t.counterparty END"
 _SORT = {
     "date": "t.booking_date DESC, t.id DESC", "-date": "t.booking_date, t.id",

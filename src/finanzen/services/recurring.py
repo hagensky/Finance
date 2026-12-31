@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -23,6 +24,7 @@ _PATTERNS = {
     "halfyearly": (182.6, 18, 2),
     "yearly": (365.25, 25, 2),
 }
+_PRICE_CHANGE = 0.35  # So stark darf sich ein Betrag ändern und noch als derselbe Vertrag gelten.
 _CONTRACT_WORDS = ("dauerauftrag", "lastschrift", "gehalt", "lohn", "bezuege", "rente", "miete", "kindergeld")
 
 
@@ -87,9 +89,7 @@ def _analyse(group: list[sqlite3.Row], from_split: bool = False) -> dict | None:
         return None
     amounts = [amount for _, amount in _main_amount_per_day(group)]
     spread = _spread(amounts)
-    contract = any(t["creditor_id"] for t in group) or any(
-        word in normalize(f"{t['booking_type']} {t['purpose']}") for t in group[-3:] for word in _CONTRACT_WORDS
-    )
+    contract = any(t["creditor_id"] for t in group) or any(map(_looks_like_contract, group[-3:]))
     # Ohne Vertragsmerkmale (z. B. Einkäufe) nur bei praktisch gleichem Betrag und genügend Buchungen,
     # sonst würden zufällig ähnliche Käufe als Vertrag gelten.
     if not contract and (spread > 0.02 or len(days) < (4 if from_split else 3)):
@@ -117,6 +117,11 @@ def _analyse(group: list[sqlite3.Row], from_split: bool = False) -> dict | None:
             anchor = add_months(anchor, -1, usual)
     return {"interval": interval, "amount_cents": recent, "variable_amount": int(not fixed),
             "anchor_date": anchor.isoformat(), "last_seen": last.isoformat()}
+
+
+def _looks_like_contract(tx: sqlite3.Row) -> bool:
+    text = normalize(f"{tx['booking_type']} {tx['purpose']}")
+    return bool(tx["creditor_id"]) or any(word in text for word in _CONTRACT_WORDS)
 
 
 def _usual_day(days: list[date]) -> int:
@@ -168,7 +173,8 @@ def refresh(conn: sqlite3.Connection, today: date | None = None) -> dict:
     conn.execute("UPDATE recurring SET last_seen = NULL WHERE source = 'manual'")
     existing = {r["id"]: r for r in conn.execute("SELECT * FROM recurring WHERE source = 'detected'")}
     confirmed = {i for i, row in existing.items() if row["status"] == "active"}
-    open_manual = _link_manual(conn, {tx_id for tx_id, i in previous.items() if i in confirmed})
+    confirmed_payments = {tx_id for tx_id, i in previous.items() if i in confirmed}
+    open_manual = _link_manual(conn, confirmed_payments)
 
     since = (today - timedelta(days=3 * 366)).isoformat()
     groups: dict[str, list[sqlite3.Row]] = defaultdict(list)
@@ -206,6 +212,7 @@ def refresh(conn: sqlite3.Connection, today: date | None = None) -> dict:
         found.add(recurring_id)
         created += is_new
 
+    _link_due(conn, today, confirmed_payments)
     # Kommt nach dem Beenden doch wieder eine Zahlung, läuft auch ein selbst angelegter Vertrag weiter.
     conn.execute("UPDATE recurring SET status = 'active', ended_on = NULL "
                  "WHERE source = 'manual' AND status = 'ended' AND last_seen > ended_on")
@@ -243,9 +250,9 @@ def _match_known(candidates: list[_Candidate], existing: list[sqlite3.Row], prev
         shared = Counter(previous[t["id"]] for t in candidate.members if previous.get(t["id"]) in by_id)
         for recurring_id in {row["id"] for row in by_key[candidate.key]} | set(shared):
             before, now = abs(by_id[recurring_id]["amount_cents"]), abs(candidate.info["amount_cents"])
-            difference = abs(before - now) / max(before, now, 1)
+            difference = _difference(before, now)
             # Ohne gemeinsame Umsätze (etwa bei ausgeblendeten Vorschlägen) muss der Betrag ungefähr passen.
-            if shared[recurring_id] or difference <= 0.35:
+            if shared[recurring_id] or difference <= _PRICE_CHANGE:
                 pairs.append((-shared[recurring_id], difference, index, recurring_id))
     result: dict[int, int] = {}
     for _, _, index, recurring_id in sorted(pairs):
@@ -280,6 +287,10 @@ def _similar_amount(a: int, b: int) -> bool:
     return (a > 0) == (b > 0) and abs(a - b) <= abs(a) * 0.05
 
 
+def _difference(a: int, b: int) -> float:
+    return abs(a - b) / max(abs(a), abs(b), 1)
+
+
 def _assign(conn: sqlite3.Connection, recurring_id: int, members: list[sqlite3.Row]) -> None:
     conn.executemany("UPDATE transactions SET recurring_id = ? WHERE id = ?", [(recurring_id, t["id"]) for t in members])
     conn.execute("UPDATE recurring SET last_seen = ? WHERE id = ?",
@@ -290,14 +301,66 @@ def _contracts_in(group: list[sqlite3.Row]) -> list[tuple[list[sqlite3.Row], dic
     info = _analyse(group)
     if info:
         return [(group, info)]
-    result = []
+    result, rest = [], []
     clusters = _split_by_amount(group)
     if len(clusters) > 1:
         for cluster in clusters:
             info = _analyse(cluster, from_split=True)
             if info:
                 result.append((cluster, info))
+            else:
+                rest.extend(cluster)
+    _join_price_steps(result)
+    _add_new_prices(result, rest)
     return result
+
+
+def _join_price_steps(contracts: list[tuple[list[sqlite3.Row], dict]]) -> None:
+    """Geht ein Vertrag genau dort weiter, wo ein anderer beim selben Anbieter aufhört, ist es derselbe zum neuen Preis."""
+    while steps := [
+        (_difference(a["amount_cents"], b["amount_cents"]), old, new)
+        for old, (_, a) in enumerate(contracts) for new, (later, b) in enumerate(contracts)
+        if old != new and a["interval"] == b["interval"] and _is_next(a, later[0])
+        and _difference(a["amount_cents"], b["amount_cents"]) <= _PRICE_CHANGE
+    ]:
+        _, old, new = min(steps)
+        contracts[old] = (contracts[old][0] + contracts[new][0], contracts[new][1])
+        del contracts[new]
+
+
+def _is_next(info: dict, tx: sqlite3.Row) -> bool:
+    """Kam die Zahlung einen Turnus nach der bisher letzten?"""
+    target, tolerance, _ = _PATTERNS[info["interval"]]
+    gap = (date.fromisoformat(tx["booking_date"]) - date.fromisoformat(info["last_seen"])).days
+    return abs(gap - target) <= tolerance
+
+
+def _mostly(payments: int, others: int) -> bool:
+    """Ging an den Empfänger fast nur dieser Vertrag? Sonst könnte es auch ein gewöhnlicher Einkauf sein."""
+    return others * 5 <= payments
+
+
+def _add_new_prices(contracts: list[tuple[list[sqlite3.Row], dict]], rest: list[sqlite3.Row]) -> None:
+    """Nach einer Preiserhöhung passt die Zahlung zu keinem bisherigen Betrag. Sie gehört zu dem Vertrag, der gerade fällig ist.
+
+    Nur für Ausgaben: Mehr Geld als sonst ist eher ein Bonus.
+    """
+    unexplained: list[str] = []
+    for tx in sorted((t for t in rest if t["amount_cents"] < 0), key=lambda t: t["booking_date"]):
+        due = []
+        for members, info in contracts:
+            difference = _difference(tx["amount_cents"], info["amount_cents"])
+            others = sum(members[0]["booking_date"] <= other for other in unexplained)
+            if _is_next(info, tx) and difference <= _PRICE_CHANGE and _mostly(len(members), others):
+                due.append((difference, len(due), members, info))
+        if not due:
+            unexplained.append(tx["booking_date"])
+            continue
+        *_, members, info = min(due)
+        members.append(tx)
+        info["last_seen"] = tx["booking_date"]
+        if not info["variable_amount"]:
+            info["amount_cents"] = tx["amount_cents"]
 
 
 def _is_over(last_seen: str, interval: str, today: date) -> bool:
@@ -392,6 +455,86 @@ def _link_manual(conn: sqlite3.Connection, confirmed: set[int]) -> list[sqlite3.
     return unmatched
 
 
+def _link_due(conn: sqlite3.Connection, today: date, confirmed: set[int]) -> None:
+    """Zahlungen zu selbst angelegten Verträgen und geplanten Zahlungen finden, die anders aussehen als eingetragen.
+
+    Sonst stünden sie im Kontostand und als erwartete Zahlung noch einmal im Forecast. Gesucht wird nur rund um die Termine.
+    """
+    contracts = conn.execute("SELECT * FROM recurring WHERE source = 'manual' AND status = 'active' AND TRIM(match_text) = '' "
+                             "ORDER BY anchor_date, id").fetchall()
+    if not contracts:
+        return
+    free = _FreePayments(conn.execute(
+        "SELECT * FROM transactions WHERE recurring_id IS NULL AND excluded = 0 AND amount_cents <> 0 AND booking_date <= ? "
+        "ORDER BY booking_date, id", (today.isoformat(),)).fetchall(), confirmed)
+    for contract in contracts:
+        paid = conn.execute("SELECT * FROM transactions WHERE recurring_id = ? ORDER BY booking_date", (contract["id"],)).fetchall()
+        found, grace = [], timedelta(days=_grace(contract["interval"]))
+        pause = timedelta(days=round(APPROX_DAYS.get(contract["interval"], 0) / 2))
+        end = min(today + grace, date.fromisoformat(contract["end_date"] or "9999-12-31"))
+        for due in occurrences(date.fromisoformat(contract["anchor_date"]), contract["interval"], date.fromisoformat(contract["anchor_date"]), end):
+            history = paid + found
+            if history and due < date.fromisoformat(history[-1]["booking_date"]) + pause:
+                continue
+            if tx := free.take(contract, history, due, grace):
+                found.append(tx)
+        if found:
+            _assign(conn, contract["id"], found)
+
+
+class _FreePayments:
+    """Umsätze, die noch zu keinem Vertrag gehören."""
+
+    def __init__(self, transactions: list[sqlite3.Row], confirmed: set[int]) -> None:
+        self.transactions = [t for t in transactions if t["id"] not in confirmed]
+        self.days = [t["booking_date"] for t in self.transactions]
+        self.taken: set[int] = set()
+        self.by_payee: dict[str | None, list[sqlite3.Row]] = defaultdict(list)
+        for tx in self.transactions:
+            self.by_payee[_group_key(tx)].append(tx)
+
+    def take(self, contract: sqlite3.Row, history: list[sqlite3.Row], due: date, grace: timedelta) -> sqlite3.Row | None:
+        """Die Zahlung, die am besten zum Termin passt."""
+        first, last = bisect_left(self.days, (due - grace).isoformat()), bisect_right(self.days, (due + grace).isoformat())
+        ranked = []
+        for tx in self.transactions[first:last]:
+            if tx["id"] in self.taken or contract["account_id"] not in (None, tx["account_id"]):
+                continue
+            if contract["interval"] == "once" and tx["booking_date"] < contract["created_at"][:10]:
+                continue  # Was beim Planen schon gebucht war, kann nicht gemeint sein.
+            if fit := self._fit(contract, history, tx, due - grace):
+                ranked.append((*fit, abs((date.fromisoformat(tx["booking_date"]) - due).days), tx["id"], tx))
+        if not ranked:
+            return None
+        best = min(ranked, key=lambda r: r[:-1])[-1]
+        self.taken.add(best["id"])
+        return best
+
+    def _fit(self, contract: sqlite3.Row, history: list[sqlite3.Row], tx: sqlite3.Row, before: date) -> tuple[int, float] | None:
+        """(Rang, Abweichung), kleiner ist besser. Je weniger der Empfänger für den Vertrag spricht, desto genauer muss der Betrag stimmen."""
+        planned, actual = contract["amount_cents"], tx["amount_cents"]
+        difference = _difference(planned, actual)
+        if (planned > 0) != (actual > 0) or difference > _PRICE_CHANGE:
+            return None
+        payee = _group_key(tx)
+        since = history[0]["booking_date"] if history else (before - timedelta(days=365)).isoformat()
+        others = sum(since <= other["booking_date"] < before.isoformat() and other["id"] not in self.taken for other in self.by_payee[payee])
+        if payee is not None and any(_group_key(t) == payee for t in history[-3:]):
+            # Nur Ausgaben dürfen teurer werden: Mehr Geld kurz vor dem Gehalt ist eher ein Bonus.
+            return (0, difference) if _similar_amount(planned, actual) or (actual < 0 and _mostly(len(history), others)) else None
+        text = normalize(f"{tx['counterparty']} {tx['purpose']}")
+        if _similar_amount(planned, actual) and any(len(w) >= 4 and w in text for w in normalize(contract["name"]).split()):
+            return 1, difference
+        if planned == actual and payee is not None and not others and (contract["interval"] == "once" or _looks_like_contract(tx)):
+            return 2, difference
+        return None
+
+
+def _grace(interval: str) -> int:
+    """So viele Tage darf eine Zahlung vor oder nach ihrem Termin liegen, etwa wegen Feiertagen."""
+    return 10 if interval == "once" else min(10, round(APPROX_DAYS[interval] / 3))
+
+
 def upcoming(contract: dict | sqlite3.Row, today: date, end: date) -> list[date]:
     """Noch ausstehende Termine. Überfällige (z. B. wegen Wochenende) rutschen auf morgen."""
     interval = contract["interval"]
@@ -401,8 +544,7 @@ def upcoming(contract: dict | sqlite3.Row, today: date, end: date) -> list[date]
     tomorrow = today + timedelta(days=1)
     if interval == "once":
         return [d for d in [anchor] if today < d <= end and not contract["last_seen"]]
-    grace = min(10, round(APPROX_DAYS[interval] / 3))
-    start = today - timedelta(days=grace) if contract["last_seen"] else tomorrow
+    start = today - timedelta(days=_grace(interval)) if contract["last_seen"] else tomorrow
     earliest = date.min
     if contract["last_seen"]:
         earliest = date.fromisoformat(contract["last_seen"]) + timedelta(days=round(APPROX_DAYS[interval] / 2))

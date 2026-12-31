@@ -20,6 +20,8 @@ from .schedule import INTERVALS, add_months, month_end, month_start
 # Auffällig ist ein Monat, der mindestens das Doppelte des üblichen kostet, und das um einen nennenswerten Betrag.
 MIN_EXTRA_CENTS = 100_00
 MAX_SUGGESTIONS = 12
+# So viele Tage vor dem Monatswechsel gebucht, gehört eine große Ausgabe schon zum neuen Monat (Feiertage, Wochenende).
+_EARLY_DAYS = 5
 # Verträge in diesen Abständen sind selbst jahreszeitlich.
 _RARE = ("quarterly", "halfyearly", "yearly")
 # Eine Sonderzahlung steckt meist im Vertrag: gleicher Arbeitgeber, oft dieselbe Überweisung wie das Gehalt.
@@ -175,6 +177,7 @@ def upcoming(conn: sqlite3.Connection, items: list[dict], account_ids: list[int]
     `events`: feste Termine des Forecasts. `typical`: üblicher Monatswert je Kategorie (negativ).
     """
     result = []
+    months = {(item["category_id"], item["month"]) for item in items}
     month = month_start(today) if today < month_end(today) else add_months(month_start(today), 1)
     while month <= end:
         key = month.isoformat()[:7]
@@ -195,6 +198,10 @@ def upcoming(conn: sqlite3.Connection, items: list[dict], account_ids: list[int]
                 else:
                     covered += min(0, _spent(conn, item["category_id"], account_ids, included, month, today)
                                    - typical.get(item["category_id"], 0))
+            early = month - timedelta(days=_EARLY_DAYS)
+            if not income and early <= today and (item["category_id"], early.month) not in months:
+                # Am Monatsende vorgezogen, etwa eine Versicherung zum 1. Januar. Kleineres gehört noch zum alten Monat.
+                covered += _spent(conn, item["category_id"], account_ids, included, early, month - timedelta(days=1), item["amount_cents"] // 2)
             amount = max(0, item["amount_cents"] - max(0, covered)) if income else min(0, item["amount_cents"] - min(0, covered))
             if amount:
                 last = month_end(month)
@@ -231,12 +238,16 @@ def _included_contracts(conn: sqlite3.Connection, item: dict) -> set[int]:
         (*_RARE, item["created_at"], item["category_id"], item["based_on"]))}
 
 
-def _spent(conn: sqlite3.Connection, category_id: int, account_ids: list[int], included: set[int], start: date, end: date) -> int:
-    """Bisherige Ausgaben der Kategorie im laufenden Monat, ohne Verträge, die nicht im saisonalen Betrag stecken."""
+def _spent(conn: sqlite3.Connection, category_id: int, account_ids: list[int], included: set[int], start: date, end: date,
+           at_most: int | None = None) -> int:
+    """Bisherige Ausgaben der Kategorie im Zeitraum, ohne Verträge, die nicht im saisonalen Betrag stecken.
+
+    `at_most`: nur Buchungen bis zu diesem (negativen) Betrag, also mindestens so große Ausgaben.
+    """
     return conn.execute(
         f"""SELECT COALESCE(SUM(e.amount_cents), 0) FROM entries e LEFT JOIN recurring r ON r.id = e.recurring_id
              WHERE e.category_id = ? AND e.excluded = 0 AND e.booking_date BETWEEN ? AND ?
-               AND e.account_id IN ({','.join('?' * len(account_ids))})
+               AND e.account_id IN ({','.join('?' * len(account_ids))}) AND (? IS NULL OR e.amount_cents <= ?)
                AND (r.id IS NULL OR r.interval = 'once' OR (r.status = 'ended' AND r.ended_on IS NULL)
                     OR r.id IN ({','.join('?' * len(included))}))""",
-        (category_id, start.isoformat(), end.isoformat(), *account_ids, *included)).fetchone()[0]
+        (category_id, start.isoformat(), end.isoformat(), *account_ids, at_most, at_most, *included)).fetchone()[0]

@@ -348,9 +348,9 @@ def test_rule_for_a_transfer_can_be_undone(client):
 def test_ending_a_contract_through_the_api(client):
     account = client.post("/api/accounts", json={"name": "Giro", "opening_date": "2026-01-01"}).json()["id"]
     today = date.today()
-    for back in range(1, 6):
+    for back in range(1, 6):  # Die letzte Zahlung liegt höchstens einen Monat zurück, sonst gälte der Vertrag als beendet.
         client.post("/api/transactions", json={"account_id": account, "amount_cents": -1299, "counterparty": "Netflix",
-                                               "booking_date": add_months(today, -back, 12).isoformat()})
+                                               "booking_date": add_months(today, -back).isoformat()})
     client.post("/api/recurring/refresh")
     contract = client.get("/api/recurring").json()[0]
 

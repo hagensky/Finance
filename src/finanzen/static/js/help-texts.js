@@ -141,7 +141,7 @@ export const TOPICS = [
       { list: [
         "*Gesamtvermögen*: alle Konten zusammen, abzüglich Schulden.",
         "Ausgaben im laufenden Monat: Liegt die Linie über der grauen, gibst du gerade mehr aus als sonst um diese Zeit.",
-        "*Nächste 14 Tage*: was aus deinen Verträgen und geplanten Zahlungen erwartet wird.",
+        "*Nächste 14 Tage*: was aus deinen Verträgen und geplanten Zahlungen erwartet wird. Bucht die Bank früher ab, etwa vor einem Feiertag, verschwindet der Termin mit dem nächsten Import oder Abruf.",
         "*Einnahmen und Ausgaben*: Zeitraum und Konten wählst du darüber. Ein Klick auf Monat, Kategorie oder Empfänger zeigt die Umsätze dahinter.",
       ] },
       "Der Überschuss kann positiv sein und das Girokonto trotzdem leerer werden, wenn du viel zurücklegst. Der Satz unter den Kennzahlen sagt dir, wohin das Geld gegangen ist.",
@@ -297,6 +297,8 @@ export const TOPICS = [
       "Niemand gibt jeden Monat gleich viel aus. In etwa 8 von 10 Fällen liegt der Verlauf innerhalb der Fläche. Je weiter in der Zukunft, desto breiter wird sie.",
       { head: "Ausprobieren" },
       "Unter *Was wäre, wenn …* spielst du Annahmen durch: mehr oder weniger ausgeben, eine zusätzliche Rate, steigende Kurse. Gespeichert wird davon nichts. Eine feste Absicht trägst du mit *Zahlung einplanen* ein.",
+      { head: "Schon bezahlt und trotzdem noch da?" },
+      "Der Forecast kennt nur, was unter *Umsätze* steht. Vorgemerkte Umsätze lässt der Import aus, weil sie sich noch ändern können. Bis zur Buchung bleibt die Zahlung deshalb als Termin stehen. Steht sie schon unter *Umsätze* und der Termin bleibt trotzdem, ging sie wahrscheinlich an einen anderen Namen oder der Betrag weicht stark ab. Bei selbst angelegten Verträgen hilft dann *Umsätze erkennen an*.",
     ], to: [["forecast", "Zum Forecast"], ["vertraege", "Zu den Verträgen"]], see: ["vertraege", "sparziele", "einstellungen"] },
 
   { id: "vertraege", group: "Auswerten und planen", title: "Verträge und regelmäßige Zahlungen", pages: ["vertraege"], words: "abo miete gehalt kündigungsfrist erinnerung preisänderung dauerauftrag lastschrift turnus",

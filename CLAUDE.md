@@ -26,6 +26,7 @@ uv run ruff check src tests
 - `src/finanzen/importers/`: Dateiformate → `RawTransaction`. `orders.py` liest PayPal- und Amazon-Dateien, `mt535.py` Depotaufstellungen.
 - `src/finanzen/banking/`: FinTS-Abruf. `fints_connector.py` sendet nur Segmente aus `_READ_ONLY_SEGMENTS`; Überweisungen bleiben gesperrt.
 - `src/finanzen/services/`: Fachlogik ohne HTTP (Kontostände, Dubletten, Kategorien, Umbuchungen, Verträge, Forecast)
+  - `recurring.py`: Verträge werden bei jedem Lauf neu aus den Umsätzen bestimmt. Was schon gebucht ist, darf nicht zugleich als Termin im Forecast stehen, auch nicht nach einer Preiserhöhung oder bei Zahlung vor dem Termin.
   - `rules.py` und `marks.py`: Regeln vergeben Kategorie, Schlagwort und Steuer-Merker. Was von Hand gesetzt oder entfernt wurde, ändern sie nicht.
   - `orders.py`: Zahlungen von PayPal und Amazon erklären vorhandene Umsätze (`transactions.merchant`), sie sind selbst keine Umsätze. `enrich.py` legt fest, was nach neuen Umsätzen nacheinander läuft.
   - `receipts.py`: Belege als Inhalt in der Datenbank, nie als Datei daneben. Das Format wird am Inhalt erkannt; angenommen wird nur, was der Browser nicht als Code ausführt. Hochladen ohne Formular, weil Formulare größere Dateien lesbar zwischenlagern.

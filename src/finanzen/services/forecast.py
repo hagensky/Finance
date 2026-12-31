@@ -123,6 +123,13 @@ def _deposits(conn: sqlite3.Connection, depots: set[int], account_ids: list[int]
     return result
 
 
+def _already_paid(conn: sqlite3.Connection, today: date) -> list[dict]:
+    """Geplante Zahlungen, die im letzten Monat gebucht wurden. Sie zählen nicht mehr, sollen aber nicht wortlos verschwinden."""
+    return [dict(r) for r in conn.execute(
+        "SELECT id, name, last_seen AS date FROM recurring WHERE interval = 'once' AND status = 'active' AND last_seen BETWEEN ? AND ? "
+        "ORDER BY last_seen, id", ((today - timedelta(days=31)).isoformat(), today.isoformat()))]
+
+
 def _scheduled_events(conn: sqlite3.Connection, account_ids: list[int], today: date, end: date, unassigned: bool) -> list[dict]:
     liquid = set(account_ids)
     events = []
@@ -172,7 +179,7 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
     elif not account_ids:
         account_ids = variable.forecast_accounts(conn)
     if not account_ids:
-        return {"wealth": wealth, "accounts": [], "points": [], "months": [], "events": [], "seasonal": [], "baseline": None, "lowest": None,
+        return {"wealth": wealth, "accounts": [], "points": [], "months": [], "events": [], "paid": [], "seasonal": [], "baseline": None, "lowest": None,
                 "start_balance_cents": 0, "end_balance_cents": 0, "depot_cents": None}
 
     end = month_end(add_months(month_start(today), months))
@@ -266,6 +273,7 @@ def forecast(conn: sqlite3.Connection, months: int = 6, account_ids: list[int] |
         "points": points,
         "months": table,
         "events": events,
+        "paid": _already_paid(conn, today),
         "seasonal": seasonal_months,
         "baseline": {**base, "scenario_expense_cents": variable_expense},
         "lowest": lowest,

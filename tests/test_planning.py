@@ -365,3 +365,121 @@ def test_hints_about_contracts_can_be_hidden(client, vault):
     assert hints() == ([(day(0), -1499)], [later])
     assert client.post("/api/recurring/999/seen", json={"hint": "cancel_by", "date": soon}).status_code == 404
     assert client.post(seen, json={"hint": "name", "date": soon}).status_code == 422
+
+
+# --- Vor dem Termin gebucht -------------------------------------------------------------------------
+
+SILVESTER = date(2026, 12, 31)  # Am 1. Januar ist Feiertag, viele Banken und Anbieter buchen schon vorher.
+
+
+def still_due(conn, today=SILVESTER, days=14) -> list[tuple[str, int]]:
+    recurring.refresh(conn, today)
+    return sorted((c["name"], c["amount_cents"]) for c in recurring.list_contracts(conn, today)
+                  if c["status"] in ("active", "suggested") and recurring.upcoming(c, today, today + timedelta(days=days)))
+
+
+def book(conn, account, *transactions):
+    return ingest.ingest(conn, account, statement(*transactions), "csv", "t")
+
+
+@pytest.mark.parametrize("new_price", [-75, -82, -98])
+def test_paid_before_a_holiday_is_no_longer_due(conn, new_price):
+    """Auch dann, wenn einer von zwei Verträgen beim selben Anbieter zum Jahreswechsel teurer wird."""
+    account = make_account(conn)
+    book(conn, account, *monthly(date(2026, 1, 1), 12, 1, -20, "Versicherung AG", "Lastschrift Hausrat"),
+         *monthly(date(2026, 1, 1), 12, 1, -75, "Versicherung AG", "Lastschrift BU"))
+    assert still_due(conn) == [("Versicherung AG", -7500), ("Versicherung AG", -2000)]
+    conn.execute("UPDATE recurring SET status = 'active'")
+    book(conn, account, tx("2026-12-31", -20, "Versicherung AG", "Lastschrift Hausrat"))
+    assert still_due(conn) == [("Versicherung AG", -7500)]  # nur einer ist bezahlt
+    book(conn, account, tx("2026-12-31", new_price, "Versicherung AG", "Lastschrift BU"))
+    assert still_due(conn) == []
+    found = recurring.list_contracts(conn, SILVESTER)
+    assert sorted((c["amount_cents"], c["status"]) for c in found) == [(new_price * 100, "active"), (-2000, "active")]
+    assert not [e for e in forecast.forecast(conn, 1, today=SILVESTER)["events"] if e["date"] < "2027-01-25"]
+
+
+def test_contract_stays_the_same_after_a_price_change(conn):
+    """Auch wenn der neue Preis oft genug vorkommt, um für sich als Vertrag zu gelten."""
+    account = make_account(conn)
+    book(conn, account, *monthly(date(2026, 1, 1), 18, 1, -20, "Versicherung AG", "Lastschrift Hausrat"),
+         *monthly(date(2026, 1, 1), 18, 1, lambda i: -75 if i < 12 else -98, "Versicherung AG", "Lastschrift BU"))
+    today = date(2027, 6, 5)
+    recurring.refresh(conn, today)
+    found = {c["amount_cents"]: c for c in recurring.list_contracts(conn, today)}
+    assert {k: (c["payment_count"], c["next_date"]) for k, c in found.items()} == {-9800: (18, "2027-07-01"), -2000: (18, "2027-07-01")}
+    assert found[-9800]["price_change"] == {"date": "2027-01-01", "from_cents": -7500, "to_cents": -9800}
+
+
+def test_purchase_does_not_replace_the_payment_due(conn):
+    """Bei einem Händler mit vielen Einkäufen sagt eine Zahlung in ähnlicher Höhe nichts über das Abo."""
+    account = make_account(conn)
+    book(conn, account, *monthly(date(2026, 1, 2), 12, 2, -8.99, "Kaufhaus", "Abo"),
+         *[tx(add_months(date(2026, 1, 17), i, 17).isoformat(), -30 - 17 * i, "Kaufhaus", "Bestellung") for i in range(12)],
+         tx("2026-12-31", -11.5, "Kaufhaus", "Bestellung"))
+    assert still_due(conn) == [("Kaufhaus", -899)]
+
+
+def planned_payment(conn, name="Badsanierung", cents=-450000, day="2027-01-04", created="2026-12-20", **extra):
+    values = {"name": name, "amount_cents": cents, "interval": "once", "anchor_date": day, "status": "active", "source": "manual",
+              "created_at": f"{created}T10:00:00", **extra}
+    return conn.execute(f"INSERT INTO recurring({', '.join(values)}) VALUES ({', '.join('?' * len(values))})", [*values.values()]).lastrowid
+
+
+@pytest.mark.parametrize(("payment", "due"), [
+    (("2026-12-30", -4500, "Fliesen Beispiel GmbH"), False),                        # auf den Cent gleich, sonst nichts an diesen Empfänger
+    (("2026-12-30", -4387.5, "Fliesen Beispiel GmbH", "Rechnung Badsanierung"), False),
+    (("2026-12-30", -4387.5, "Fliesen Beispiel GmbH", "Rechnung"), True),           # weder Betrag noch Name stimmen
+    (("2026-12-30", 4500, "Fliesen Beispiel GmbH", "Badsanierung"), True),          # Geldeingang
+    (("2026-12-19", -4500, "Fliesen Beispiel GmbH", "Badsanierung"), True),         # vor dem Einplanen, also etwas anderes
+    (("2026-12-22", -4500, "Fliesen Beispiel GmbH", "Badsanierung"), True),         # zu weit vom Termin
+])
+def test_planned_payment_disappears_once_it_is_booked(conn, payment, due):
+    account = make_account(conn)
+    plan = planned_payment(conn)
+    book(conn, account, tx(*payment))
+    assert still_due(conn) == ([("Badsanierung", -450000)] if due else [])
+    outlook = forecast.forecast(conn, 1, today=SILVESTER)
+    assert [e["name"] for e in outlook["events"]] == (["Badsanierung"] if due else [])
+    assert outlook["paid"] == ([] if due else [{"id": plan, "name": "Badsanierung", "date": payment[0]}])
+
+
+def test_one_payment_settles_only_one_plan(conn):
+    account = make_account(conn)
+    planned_payment(conn, "Anzahlung Reise", -50000, "2027-01-02")
+    planned_payment(conn, "Restzahlung Reise", -50000, "2027-01-08")
+    book(conn, account, tx("2026-12-31", -500, "Reisebüro Beispiel", "Reise"))
+    assert still_due(conn) == [("Restzahlung Reise", -50000)]
+
+
+def test_own_contract_recognises_a_higher_price(conn):
+    account = make_account(conn)
+    book(conn, account, *monthly(date(2026, 1, 1), 12, 1, -820, "Hausverwaltung Beispiel", "Miete Whg 3"))
+    add_manual(conn, "Miete", -82000, "2026-01-01")
+    assert still_due(conn) == [("Miete", -82000)]
+    book(conn, account, tx("2026-12-31", -890, "Hausverwaltung Beispiel", "Miete Whg 3"))
+    assert still_due(conn) == []
+    [rent] = [c for c in recurring.list_contracts(conn, SILVESTER) if c["status"] != "ended"]
+    assert (rent["name"], rent["payment_count"], rent["price_change"]["to_cents"]) == ("Miete", 13, -89000)
+
+
+@pytest.mark.parametrize(("payment", "due"), [
+    (("2026-12-31", -61.2, "Stadtwerke Beispiel", "Lastschrift Abschlag"), False),
+    (("2026-12-31", -61.3, "Stadtwerke Beispiel", "Lastschrift Abschlag"), True),   # fremder Name, anderer Betrag
+    (("2026-12-31", -61.2, "Drogerie", "Kartenzahlung"), True),                     # nichts spricht für einen Vertrag
+])
+def test_first_payment_of_an_own_contract_under_another_name(conn, payment, due):
+    account = make_account(conn)
+    add_manual(conn, "Strom", -6120, "2027-01-01")
+    book(conn, account, tx(*payment))
+    # Der Termin liegt nach heute, der Vertrag beginnt also gerade erst.
+    assert still_due(conn) == ([("Strom", -6120)] if due else [])
+
+
+def test_bonus_before_payday_does_not_replace_the_salary(conn):
+    account = make_account(conn)
+    book(conn, account, *monthly(date(2026, 1, 1), 12, 1, 3000, "Muster AG", "Gehalt"))
+    add_manual(conn, "Gehalt", 300000, "2026-01-01")
+    assert still_due(conn) == [("Gehalt", 300000)]
+    book(conn, account, tx("2026-12-23", 3900, "Muster AG", "Sonderzahlung"))
+    assert still_due(conn) == [("Gehalt", 300000)]

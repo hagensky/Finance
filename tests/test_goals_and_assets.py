@@ -203,6 +203,21 @@ def test_yearly_contract_covers_the_seasonal_item(conn, seasonal_year):
     assert planned() == [("2027-06", -40000)]  # war beim Vorschlag schon herausgerechnet und kommt hinzu
 
 
+def test_seasonal_item_paid_early_does_not_count_again(conn, seasonal_year):
+    """Die Versicherung für Januar geht wegen des Feiertags schon an Silvester ab."""
+    silvester, insurance = date(2026, 12, 31), category_id(conn, "insurance")
+    decide(conn, {"category_id": insurance, "month": 1, "amount_cents": -60000, "based_on": "2026-01"})
+
+    def january(today=silvester):
+        return [(i["month"], i["amount_cents"]) for i in forecast.forecast(conn, 1, today=today)["seasonal"]]
+
+    assert january() == [("2027-01", -60000)]
+    ingest.insert_transaction(conn, tx("2026-12-30", -50, "Haftpflicht"), seasonal_year, "manual", category_id=insurance)
+    assert january() == [("2027-01", -60000)]  # Kleineres gehört zum Dezember
+    ingest.insert_transaction(conn, tx("2026-12-31", -590, "Autoversicherung"), seasonal_year, "manual", category_id=insurance)
+    assert january() == [("2027-01", -1000)] and january(date(2027, 1, 5)) == [("2027-01", -1000)]
+
+
 def test_goal_ignores_contracts_without_an_account(conn):
     """Eine Miete ohne eingetragenes Konto geht nicht vom Tagesgeld ab."""
     make_account(conn)

@@ -12,6 +12,8 @@ import { ReceiptPicker, Receipts, receiptWarning, reportFailed, uploadReceipts }
 const LIMIT = 100;
 const TYPE_LABEL = { manual: "Von Hand erfasst", csv: "Datei-Import", fints: "Bankabruf", demo: "Demo" };
 
+const contractLabel = (t) => (t?.planned ? "Geplante Zahlung" : "Vertrag");
+
 export function Transactions({ params }) {
   const { accounts, categories, tags, taxTypes, reload: reloadStore } = useStore();
   const [text, setText] = useState(params.q || "");
@@ -78,7 +80,7 @@ export function Transactions({ params }) {
     <button class="sort" onClick=${() => set({ sort: sort === key ? `-${key}` : key })}>${label}${sort === key ? " ↓" : sort === `-${key}` ? " ↑" : ""}</button></th>`;
   const items = data?.items || [];
   const sample = Math.max(0, items.findIndex((t) => t.category_id && !t.transfer_peer_id)); // zeigt der Rundgang
-  const extraFilter = params.recurring_id ? `Vertrag: ${items[0]?.recurring_name || "…"}` : params.import_id ? "Nur aus einem Import"
+  const extraFilter = params.recurring_id ? `${contractLabel(items[0])}: ${items[0]?.recurring_name || "…"}` : params.import_id ? "Nur aus einem Import"
     : params.payee ? `Empfänger wie „${(items[0]?.counterparty_key && params.payee.startsWith(items[0].counterparty_key) ? items[0].counterparty : items[0]?.merchant) || params.payee}“` : params.direct ? "Ohne Unterkategorien" : null;
   const active = keys.some((k) => params[k]) || params.period;
 
@@ -123,7 +125,7 @@ export function Transactions({ params }) {
           <td class="col-check"><input type="checkbox" aria-label="Auswählen" checked=${selected.has(t.id)} onChange=${() => toggle(t.id)} /></td>
           <td class="col-date">${dateDe(t.booking_date)}</td>
           <td class="col-main"><div><button class="link tx-name" style="color:inherit" onClick=${() => setOpen(t)}>${txName(t) || t.booking_type || "Ohne Namen"}</button>
-            ${t.recurring_id && html` <span class="tag" title=${`Vertrag: ${t.recurring_name}`}>Vertrag</span>`}
+            ${t.recurring_id && html` <span class="tag" title=${`${contractLabel(t)}: ${t.recurring_name}`}>${t.planned ? "war geplant" : "Vertrag"}</span>`}
             ${t.excluded ? html` <span class="tag">nicht ausgewertet</span>` : ""}
             ${t.booking_date > today() && html` <span class="tag">geplant</span>`}
             ${t.tax_type && html` <span class="tag" title=${taxTypes.find((x) => x.id === t.tax_type)?.name}>Steuer</span>`}
@@ -287,7 +289,7 @@ function Detail({ tx, onClose, refresh, setCategory }) {
     ["Gebucht über", tx.merchant && tx.counterparty],
     ["Zweck", !manual && tx.purpose], ["IBAN", ibanSpaced(tx.counterparty_iban)], ["Art", tx.booking_type], ["Fremdwährung", tx.original_amount],
     ["Gläubiger-ID", tx.creditor_id], ["Mandat", tx.mandate_ref], ["Gegenkonto", tx.peer_account_name],
-    ["Vertrag", tx.recurring_id && html`<a href=${link("umsaetze", { recurring_id: tx.recurring_id, period: "all" })} onClick=${onClose}>${tx.recurring_name}</a>`],
+    [contractLabel(tx), tx.recurring_id && html`<a href=${link("umsaetze", { recurring_id: tx.recurring_id, period: "all" })} onClick=${onClose}>${tx.recurring_name}</a>`],
     ["Herkunft", TYPE_LABEL[tx.source] || tx.source],
   ].filter(([, v]) => v);
   const startSplit = () => setParts([{ category_id: tx.category_id, amount_cents: total, note: "" }, { category_id: null, amount_cents: null, note: "" }]);

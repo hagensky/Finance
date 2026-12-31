@@ -110,7 +110,8 @@ export function Forecast({ params }) {
             <td class=${`num ${m.net_cents > 0 ? "positive" : ""}`}>${signed(m.net_cents, eur0)}</td><td class="num"><strong>${eur0(m.end_balance_cents)}</strong></td></tr>`)}</tbody></table></div></section>
       <section class="card span-6"><header class="card-head"><div><h2>Geplante Zahlungen</h2><p>Einmaliges wie Urlaub, Reparatur oder Bonus.</p></div></header>
           ${planned.length ? html`<ul class="simple-list">${planned.map((e) => html`<li key=${e.recurring_id}><time>${dateDe(e.date)}</time><span class="grow">${e.name}</span><span class="num">${signed(e.amount_cents)}</span>
-            <button class="quiet icon-only" aria-label=${`${e.name} löschen`} onClick=${() => remove(e)}><${Icon} name="close" /></button></li>`)}</ul>` : html`<p class="empty">Noch nichts eingeplant.</p>`}</section>
+            <button class="quiet icon-only" aria-label=${`${e.name} löschen`} onClick=${() => remove(e)}><${Icon} name="close" /></button></li>`)}</ul>` : html`<p class="empty">${data.paid.length ? "Nichts mehr offen." : "Noch nichts eingeplant."}</p>`}
+          ${data.paid.length > 0 && html`<p class="hint">Schon gebucht: ${data.paid.map((p, i) => html`<span key=${p.id}>${i ? ", " : ""}<a href=${link("umsaetze", { recurring_id: p.id, period: "all" })}>${p.name}</a> am ${dateDe(p.date)}</span>`)}</p>`}</section>
       <${Basis} base=${data.baseline} events=${data.events} />
       <${Seasonal} onChanged=${reload} />
     </div>
